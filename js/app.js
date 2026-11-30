@@ -1002,12 +1002,6 @@ function viewBills() {
   const pay = B.toPay(data.settings, data.bills, today);
   const missing = B.missingInvoices(data.settings, data.bills, today);
   const sum = pay.reduce((s, b) => s + b.amount, 0);
-  const thisMonth = B.ym(today), year = today.slice(0, 4);
-  const monthSum = data.bills.filter(b => B.ym(b.date) === thisMonth).reduce((s, b) => s + b.amount, 0);
-  const yearSum = data.bills.filter(b => b.date.startsWith(year)).reduce((s, b) => s + b.amount, 0);
-  const last12 = B.monthlyTotals(data.bills, 12, today);
-  const used = last12.findIndex(m => m.v > 0);
-  const avg = used < 0 ? null : last12.slice(used).reduce((s, m) => s + m.v, 0) / (12 - used);
 
   const toPayHtml = pay.length
     ? `<section class="card"><h3>Do zapłaty</h3><div class="due-list">${pay.map(billDueRow).join('')}</div>
@@ -1044,12 +1038,6 @@ function viewBills() {
     </section>
     ${toPayHtml}
     ${missHtml}
-    ${data.bills.length ? `<section class="tiles three">
-      <div class="tile"><span class="label">${esc(monthName(thisMonth).split(' ')[0])}</span><span class="v">${money(monthSum)}</span></div>
-      <div class="tile"><span class="label">Średnio / mies.</span><span class="v">${avg != null ? money(avg) : '—'}</span></div>
-      <div class="tile"><span class="label">Rok ${year}</span><span class="v">${money(yearSum)}</span></div>
-    </section>
-    <section class="card"><h3>Wydatki miesięcznie</h3><div class="chart" id="billsChart"></div></section>` : ''}
     <section class="card">
       <h3>Stałe opłaty</h3>
       <div class="kind-list">${kindsHtml || '<p class="muted small">Brak stałych opłat.</p>'}</div>
@@ -1126,8 +1114,60 @@ function burnerByDay() {
   return items.slice(-30);
 }
 
+// ---------- statystyki: zakładki Piec / Opłaty ----------
+const STATS_TABS = [['piec', 'Piec'], ['oplaty', 'Opłaty']];
+let statsTab = 'piec';
+try { if (STATS_TABS.some(([t]) => t === localStorage.getItem('pellet-stats-tab'))) statsTab = localStorage.getItem('pellet-stats-tab'); } catch { /* brak */ }
+
 function viewStats() {
-  if (!data.fills.length && !data.purchases.length) return '<p class="muted pad">Statystyki pojawią się, gdy dodasz pierwsze dosypania.</p>';
+  const seg = `<div class="seg stats-tabs" role="tablist" aria-label="Statystyki">${STATS_TABS.map(([t, l]) => `<button type="button" role="tab" data-act="statsTab" data-t="${t}" aria-selected="${t === statsTab}" aria-pressed="${t === statsTab}">${l}</button>`).join('')}</div>`;
+  return seg + (statsTab === 'oplaty' ? viewStatsBills() : viewStatsPiec());
+}
+
+function viewStatsBills() {
+  if (!data.bills.length) return '<p class="muted pad">Statystyki opłat pojawią się, gdy dodasz pierwszą fakturę w zakładce Opłaty.</p>';
+  const today = F.ymd(Date.now());
+  const thisMonth = B.ym(today), year = today.slice(0, 4);
+  const sum = arr => arr.reduce((s, b) => s + b.amount, 0);
+  const monthSum = sum(data.bills.filter(b => B.ym(b.date) === thisMonth));
+  const yearSum = sum(data.bills.filter(b => b.date.startsWith(year)));
+  // poprzedni rok do tej samej daty
+  const prevYearSum = sum(data.bills.filter(b => b.date.startsWith(String(year - 1)) && b.date.slice(5) <= today.slice(5)));
+  const last12 = B.monthlyTotals(data.bills, 12, today);
+  const used = last12.findIndex(m => m.v > 0);
+  const avg = used < 0 ? null : last12.slice(used).reduce((s, m) => s + m.v, 0) / (12 - used);
+  const diff = prevYearSum > 0 ? (yearSum / prevYearSum - 1) * 100 : null;
+
+  // podział na rodzaje: ostatnie 12 miesięcy vs 12 miesięcy wcześniej
+  const from = B.addMonths(today, -12), fromPrev = B.addMonths(today, -24);
+  const groups = new Map();
+  for (const b of data.bills) {
+    if (b.date <= fromPrev) continue;
+    const k = b.kind ? findKind(b.kind) : null;
+    const key = k ? k.id : '_inne';
+    if (!groups.has(key)) groups.set(key, { name: k ? k.name : 'Inne wydatki', cur: 0, prev: 0 });
+    groups.get(key)[b.date > from ? 'cur' : 'prev'] += b.amount;
+  }
+  const kindsRows = [...groups.values()].filter(g => g.cur > 0).sort((a, b) => b.cur - a.cur);
+  const total = kindsRows.reduce((s, g) => s + g.cur, 0);
+
+  const tiles = [
+    [monthName(thisMonth).split(' ')[0], money(monthSum), ''],
+    ['Średnio / mies.', avg != null ? money(avg) : '—', 'ostatnie 12 miesięcy'],
+    [`Rok ${year}`, money(yearSum), ''],
+    [`Vs ${year - 1}`, diff == null ? '—' : `${diff > 0 ? '+' : ''}${nf(diff)}%`, diff == null ? 'brak danych sprzed roku' : `do tej samej daty: ${money(prevYearSum)}`],
+  ];
+  return `
+    <section class="tiles">${tiles.map(([l, v, sub]) => `<div class="tile"><span class="label">${l}</span><span class="v">${v}</span>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`).join('')}</section>
+    <section class="card"><h3>Wydatki miesięcznie</h3><div class="chart" id="billsChart"></div></section>
+    ${kindsRows.length ? `<section class="card"><h3>Na co idą pieniądze (12 mies.)</h3>
+      <table class="tbl"><thead><tr><th>Opłata</th><th>Razem</th><th>Udział</th><th>Vs rok wcześniej</th></tr></thead><tbody>
+      ${kindsRows.map(g => `<tr><td>${esc(g.name)}</td><td>${money(g.cur)}</td><td>${nf((g.cur / total) * 100)}%</td><td>${g.prev > 0 ? `${g.cur >= g.prev ? '+' : ''}${nf((g.cur / g.prev - 1) * 100)}%` : '—'}</td></tr>`).join('')}
+      </tbody></table></section>` : ''}`;
+}
+
+function viewStatsPiec() {
+  if (!data.fills.length && !data.purchases.length) return `<p class="muted pad">Statystyki zużycia pojawią się, gdy dodasz pierwsze dosypania.</p>${P.piecConfigured() && C.signedIn() ? tempCard() : ''}`;
   const s = data.settings;
   const c = compute();
   const now = Date.now();
@@ -1446,6 +1486,10 @@ document.addEventListener('click', async e => {
       return;
     case 'notif': return notifDialog();
     case 'stateInfo': return toast(stateDetails(), null, 7000);
+    case 'statsTab':
+      statsTab = d.t;
+      try { localStorage.setItem('pellet-stats-tab', d.t); } catch { /* brak */ }
+      return safeRender();
     case 'tempRange':
       tempRange = d.r;
       try { localStorage.setItem('pellet-temp-range', d.r); } catch { /* brak */ }

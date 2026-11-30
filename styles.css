@@ -143,8 +143,6 @@ main {
 /* opłaty */
 .txt-crit { color: var(--crit); font-weight: 600; }
 .txt-warn { color: var(--warn); font-weight: 600; }
-.tiles.three { grid-template-columns: repeat(3, 1fr); }
-.tiles.three .v { font-size: 16px; }
 .due-row, .kind-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
 .due-row:first-child, .kind-row:first-child { border-top: 0; padding-top: 4px; }
 .due-row .main, .kind-row .main { flex: 1; min-width: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
@@ -344,3 +342,5 @@ dialog h2 { margin: 0 0 12px; font-size: 19px; }
 .piec-starts { margin: 10px 0 0; }
 .row-btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .row-btns .btn { min-height: 38px; padding: 6px 12px; }
+.seg.stats-tabs { display: flex; margin: 0 0 12px; }
+.seg.stats-tabs button { flex: 1; padding: 8px 12px; font-size: 14px; }
