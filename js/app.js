@@ -373,7 +373,7 @@ function billKindForm(existing) {
   const e = existing || { every: 1, invoice: true };
   openForm({
     title: existing ? `Stała opłata: ${e.name}` : 'Nowa stała opłata',
-    intro: '<p class="muted small">Z fakturą – aplikacja przypomni, gdy faktura się spóźnia. Bez faktury (stała kwota) – sama pokaże opłatę do zapłaty w każdym okresie.</p>',
+    intro: '<p class="muted small" id="kindHint"></p>',
     fields: [
       { name: 'name', label: 'Nazwa', value: e.name || '', required: true, autofocus: !existing, placeholder: 'np. gaz, ubezpieczenie domu' },
       { name: 'every', label: 'Jak często', type: 'select', value: e.every || 1, half: true, options: [1, 2, 3, 6, 12].map(n => ({ value: n, label: B.everyLabel(n) })) },
@@ -406,7 +406,13 @@ function billKindForm(existing) {
   });
   // stała kwota i dzień płatności tylko dla opłat bez faktury
   const sel = $('#f_invoice');
-  const sync = () => ['amount', 'dueDay'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = sel.value === '1'; });
+  const sync = () => {
+    const inv = sel.value === '1';
+    ['amount', 'dueDay'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = inv; });
+    $('#kindHint').innerHTML = inv
+      ? 'Kwota co okres jest inna, więc <b>wpisujesz ją przy każdej fakturze</b>: w Opłatach stuknij nazwę opłaty albo „+ Faktura / rachunek”. Aplikacja przypomni, gdy w danym miesiącu faktura nie zostanie wpisana.'
+      : 'Stała kwota co okres – aplikacja sama pokaże opłatę do zapłaty w każdym okresie, wystarczy nacisnąć „Zapłacone”.';
+  };
   sel.addEventListener('change', sync);
   sync();
 }
