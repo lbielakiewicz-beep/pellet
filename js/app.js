@@ -512,10 +512,10 @@ function drawBarChart(el, items, fmtVal) {
 }
 
 /** Wykres liniowy kilku serii w tej samej jednostce (°C). series: [{ label, cls, pts: [{ t, v }] }]. */
-function drawLineChart(el, series, unit = '°C') {
+function drawLineChart(el, series, unit = '°C', marks = []) {
   series = series.filter(s => s.pts.length > 1);
   if (!series.length) { el.innerHTML = ''; return; }
-  const W = el.clientWidth || 320, H = 200, P = { l: 36, r: 38, t: 10, b: 26 };
+  const W = el.clientWidth || 320, H = marks.length ? 220 : 200, P = { l: 36, r: 38, t: marks.length ? 24 : 10, b: marks.length ? 42 : 26 };
   const all = series.flatMap(s => s.pts);
   const t0 = Math.min(...all.map(p => p.t)), t1 = Math.max(...all.map(p => p.t));
   const vmin = Math.min(...all.map(p => p.v)), vmax = Math.max(...all.map(p => p.v));
@@ -553,6 +553,10 @@ function drawLineChart(el, series, unit = '°C') {
     ${grid}${xt}
     ${sers.map(s => `<path d="${path(s.pts)}" class="tline ${s.cls}"/>`).join('')}
     ${labels}
+    ${marks.map(m => {
+      const mx = x(m.t), my = y(m.v), anchor = mx < P.l + 45 ? 'start' : mx > W - P.r - 45 ? 'end' : 'middle';
+      return `<circle cx="${mx}" cy="${my}" r="4" class="tdot ${m.cls || ''}"/><text x="${mx}" y="${m.type === 'max' ? my - 9 : my + 17}" class="axis mark-label" text-anchor="${anchor}">${esc(m.label)}</text>`;
+    }).join('')}
     <g class="hover" visibility="hidden"><line class="cross" y1="${P.t}" y2="${H - P.b}"/>${sers.map(s => `<circle r="4.5" class="tdot ${s.cls}"/>`).join('')}</g>
     <rect x="${P.l}" y="0" width="${W - P.l - P.r}" height="${H}" fill="transparent"/>
   </svg><div class="tip" hidden></div>`;
@@ -1167,7 +1171,7 @@ function viewStatsBills() {
 }
 
 function viewStatsPiec() {
-  if (!data.fills.length && !data.purchases.length) return `<p class="muted pad">Statystyki zużycia pojawią się, gdy dodasz pierwsze dosypania.</p>${P.piecConfigured() && C.signedIn() ? tempCard() + coCard() : ''}`;
+  if (!data.fills.length && !data.purchases.length) return `${P.piecConfigured() && C.signedIn() ? coCard() : ''}<p class="muted pad">Statystyki zużycia pojawią się, gdy dodasz pierwsze dosypania.</p>${P.piecConfigured() && C.signedIn() ? tempCard() : ''}`;
   const s = data.settings;
   const c = compute();
   const now = Date.now();
@@ -1210,7 +1214,7 @@ function viewStatsPiec() {
   const seasons = seasonsTable();
   const buys = data.purchases.filter(p => p.kg > 0 && p.goodsPrice > 0).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
 
-  return `
+  return `${P.piecConfigured() && C.signedIn() ? coCard() : ''}
     <section class="tiles">${tiles.map(([l, v, sub]) => `<div class="tile"><span class="label">${l}</span><span class="v">${v}</span>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`).join('')}</section>
     <section class="card">
       <h3>Zużycie tygodniowe (kg)</h3>
@@ -1224,7 +1228,7 @@ function viewStatsPiec() {
       <p class="muted small">Spalony pellet × cena z zakupu, z którego pochodził (ostatni zakup przed dosypaniem).</p></section>` : ''}
     ${burner.length ? `<section class="card"><h3>Piec: uruchomienia na dobę</h3><div class="chart" id="burnerChart"></div>
       <p class="muted small">${bs?.perDay != null ? `Średnio <b>${nf(bs.perDay, 1)}</b> uruchomień na dobę` : 'Zbieram dane'}${bs?.avgCycleMin != null ? `, cykl pracy ok. <b>${bs.avgCycleMin >= 90 ? `${nf(bs.avgCycleMin / 60, 1)} h` : `${Math.round(bs.avgCycleMin)} min`}</b>` : ''}. Częste krótkie cykle (dużo uruchomień) zużywają zapalarkę i pogarszają spalanie – warto wtedy obniżyć moc albo poszerzyć histerezę.</p></section>` : ''}
-    ${P.piecConfigured() && C.signedIn() ? tempCard() + coCard() : ''}
+    ${P.piecConfigured() && C.signedIn() ? tempCard() : ''}
     ${eff.length >= 2 ? `<section class="card"><h3>Efektywność (kg na stopniodzień)</h3><div class="chart" id="effChart"></div>
       <p class="muted small">Zużycie podzielone przez „ilość zimna” (stopniodni poniżej ${nf(s.baseTemp)} °C), więc niezależne od pogody. Niższy słupek = mniej pelletu przy tej samej pogodzie, np. po regulacji pieca czy uszczelnieniu domu.</p></section>` : ''}
     <section class="card">
@@ -1278,12 +1282,45 @@ function coRecent() {
   return { pts, src, loading: !st || st.loading };
 }
 
+const CO_TURN = 3; // zmiana kierunku o min. tyle °C = punkt zwrotny (mniejsze wahania pomijamy)
+
+/** Punkty zwrotne (szczyty i dołki) metodą zygzaka; dir = bieżący kierunek: 1 rośnie, -1 spada, 0 bez zmian. */
+function turningPoints(pts, thr = CO_TURN) {
+  const out = [];
+  if (pts.length < 3) return { points: out, dir: 0 };
+  let hi = pts[0], lo = pts[0], dir = 0, ext = null;
+  for (const p of pts.slice(1)) {
+    if (dir === 0) {
+      if (p.v > hi.v) hi = p;
+      if (p.v < lo.v) lo = p;
+      if (hi.v - lo.v < thr) continue;
+      dir = hi.t > lo.t ? 1 : -1;
+      const start = dir === 1 ? lo : hi;
+      if (start !== pts[0]) out.push({ ...start, type: dir === 1 ? 'min' : 'max' }); // początek okna to nie zwrot
+      ext = dir === 1 ? hi : lo;
+    } else if (dir === 1) {
+      if (p.v >= ext.v) ext = p;
+      else if (ext.v - p.v >= thr) { out.push({ ...ext, type: 'max' }); dir = -1; ext = p; }
+    } else if (p.v <= ext.v) ext = p;
+    else if (p.v - ext.v >= thr) { out.push({ ...ext, type: 'min' }); dir = 1; ext = p; }
+  }
+  return { points: out, dir };
+}
+
 function coCard() {
   const { pts, loading } = coRecent();
   const now = P.piec().status?.tempCO;
   const vals = pts.map(p => p.v);
+  let trend = '';
+  if (pts.length > 2) {
+    const { points, dir } = turningPoints(pts);
+    const last = points[points.length - 1];
+    if (dir && last) trend = `${dir > 0 ? 'Rośnie' : 'Spada'} od <b>${fmtDur(Date.now() - last.t)}</b> (od ${fmtTime(last.t)}, z ${nf(last.v, 1)} °C).<br>`;
+    else if (dir) trend = `${dir > 0 ? 'Rośnie' : 'Spada'} od ponad ${CO_HOURS} godzin.<br>`;
+    else trend = `Bez wyraźnych zmian (wahania poniżej ${CO_TURN} °C).<br>`;
+  }
   const note = pts.length < 2 ? (loading ? 'Pobieram dane z pieca…' : `Brak odczytów temperatury CO z ostatnich ${CO_HOURS} godzin.`)
-    : `${now != null ? `Teraz <b>${nf(now, 1)} °C</b> · ` : ''}min. ${nf(Math.min(...vals), 1)} °C · maks. ${nf(Math.max(...vals), 1)} °C`;
+    : `${trend}${now != null ? `Teraz <b>${nf(now, 1)} °C</b> · ` : ''}min. ${nf(Math.min(...vals), 1)} °C · maks. ${nf(Math.max(...vals), 1)} °C`;
   return `<section class="card"><h3>Temperatura CO – ostatnie ${CO_HOURS} godzin</h3>
     <div class="chart" id="coChart"></div>
     <p class="muted small">${note}</p></section>`;
@@ -1291,7 +1328,10 @@ function coCard() {
 
 function drawCoChart(el) {
   const { pts } = coRecent();
-  if (pts.length > 1) drawLineChart(el, [{ label: 'Temperatura CO', short: 'CO', cls: 's-co', pts }]);
+  if (pts.length > 1) {
+    const marks = turningPoints(pts).points.map(p => ({ ...p, cls: 's-co', label: `${p.type === 'max' ? '▲' : '▼'} ${fmtDur(Date.now() - p.t)} temu` }));
+    drawLineChart(el, [{ label: 'Temperatura CO', short: 'CO', cls: 's-co', pts }], '°C', marks);
+  }
   if (tempRange !== 'day') P.refreshTemps('day', C.idToken).then(changed => { if (changed && current() === 'statystyki') safeRender(); });
 }
 
