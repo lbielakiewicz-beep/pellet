@@ -171,3 +171,43 @@ export function burnerStats(rows = st.rows) {
     avgCycleMin: done.length ? done.reduce((s, c) => s + (c.end - c.start), 0) / done.length / 60e3 : null,
   };
 }
+
+// ---------- przebiegi temperatur (statystyki eModul) ----------
+const TEMPS_TTL = { day: 5 * 60e3, week: 30 * 60e3, month: 3 * HOUR };
+const temps = {}; // range -> { at, series, error, loading }
+
+/** Czas eModul „RRRRMMDDGGMM” – czas lokalny sterownika. */
+const parseX = x => new Date(+x.slice(0, 4), +x.slice(4, 6) - 1, +x.slice(6, 8), +x.slice(8, 10), +x.slice(10, 12)).getTime();
+
+const find = (series, key, re) => series.find(s => s.key === key) || series.find(s => re.test(s.name));
+
+function pick(series) {
+  const conv = s => {
+    if (!s) return null;
+    const pts = s.pts.map(([x, y]) => ({ t: parseX(x), v: y })).filter(p => Number.isFinite(p.t) && Number.isFinite(p.v)).sort((a, b) => a.t - b.t);
+    return { name: s.name, pts };
+  };
+  return {
+    co: conv(find(series, '1050', /temperatura co\b|\bco\b|kocioł/i)),
+    out: conv(find(series, '795', /zewn/i)),
+    names: series.map(s => s.name),
+  };
+}
+
+export const tempsState = range => temps[range] || null;
+
+/** Pobiera przebiegi temperatur CO i zewnętrznej. Zwraca true, gdy jest coś nowego do narysowania. */
+export async function refreshTemps(range, getToken) {
+  const cur = temps[range];
+  if (!piecUrl || cur?.loading || (cur && Date.now() - cur.at < TEMPS_TTL[range])) return false;
+  temps[range] = { ...cur, loading: true };
+  try {
+    const token = await getToken();
+    if (!token) { temps[range] = cur; return false; }
+    const j = await call(`/temps?range=${range}`, token);
+    temps[range] = { at: Date.now(), ...pick(j.series || []), error: '', loading: false };
+  } catch (e) {
+    temps[range] = { ...cur, at: Date.now(), error: e.message || String(e), loading: false };
+  }
+  return true;
+}

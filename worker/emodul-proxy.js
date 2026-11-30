@@ -1,6 +1,7 @@
 // Cloudflare Worker: pośrednik między aplikacją Pellet a eModul (TECH / Defro).
 // - GET /status   – aktualny stan pieca (na żywo z eModul)
 // - GET /history?days=30 – odczyty zapisywane co 5 min (zasobnik, temperatury, stan – do liczenia uruchomień)
+// - GET /temps?range=day|week|month – przebiegi temperatur ze statystyk eModul (wykres CO i zewnętrznej)
 // - cron (*/5 * * * *) – zapis odczytu do KV (288 zapisów/dobę, w limicie darmowego KV)
 // Dostęp tylko dla zalogowanych użytkowników aplikacji (token Firebase) z listy ALLOWED_EMAILS.
 //
@@ -41,6 +42,10 @@ export default {
       if (url.pathname === '/history') {
         const days = Math.min(KEEP_DAYS, Math.max(1, Number(url.searchParams.get('days')) || 30));
         return json(req, await readHistory(env, days));
+      }
+      if (url.pathname === '/temps') {
+        const range = ['day', 'week', 'month'].includes(url.searchParams.get('range')) ? url.searchParams.get('range') : 'day';
+        return json(req, await readTemps(env, range));
       }
       return json(req, { error: 'not found' }, 404);
     } catch (e) {
@@ -142,11 +147,35 @@ async function text(env, id) {
   } catch { return `#${id}`; }
 }
 
-async function readStatus(env) {
+async function pickModule(env) {
   const uid = await userId(env);
   const mods = await emodul(env, `users/${uid}/modules`);
   const m = (env.EMODUL_UDID && mods.find(x => x.udid === env.EMODUL_UDID)) || mods.find(x => x.default) || mods[0];
   if (!m) throw new Error('Brak sterownika w eModul');
+  return { uid, m };
+}
+
+// Statystyki eModul (bez prefiksu users/): history = { klucz serii: [{ x: 'RRRRMMDDGGMM', y }] }.
+// Klucz: numer tekstu ze słownika (795 = temp. zewnętrzna), „numer:n” (np. strefa 2) albo „|&^4fdkl|nazwa własna”.
+async function readTemps(env, range) {
+  const { m } = await pickModule(env);
+  const j = await emodul(env, `modules/${m.udid}/statistics/linear/range/${range}`);
+  const hist = j?.data?.history || j?.history || {};
+  const series = [];
+  for (const [key, pts] of Object.entries(hist)) {
+    if (!Array.isArray(pts)) continue;
+    let name;
+    if (key.startsWith('|&^4fdkl|')) name = key.slice(9);
+    else if (/^\d+:\d+$/.test(key)) { const [id, n] = key.split(':'); name = `${await text(env, Number(id))} ${n}`; }
+    else if (/^\d+$/.test(key)) name = await text(env, Number(key));
+    else name = key;
+    series.push({ key, name, pts: pts.filter(p => p && p.y != null).map(p => [String(p.x), Number(p.y)]) });
+  }
+  return { range, series };
+}
+
+async function readStatus(env) {
+  const { m, uid } = await pickModule(env);
   const d = await emodul(env, `users/${uid}/modules/${m.udid}`);
   const tiles = (d.tiles || []).filter(t => t.visibility !== false);
   const temp = txtId => { const t = tiles.find(x => x.type === 1 && x.params?.txtId === txtId); return t ? t.params.value / 10 : null; };

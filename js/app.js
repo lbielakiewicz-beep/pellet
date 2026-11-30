@@ -511,8 +511,86 @@ function drawBarChart(el, items, fmtVal) {
   });
 }
 
+/** Wykres liniowy kilku serii w tej samej jednostce (°C). series: [{ label, cls, pts: [{ t, v }] }]. */
+function drawLineChart(el, series, unit = '°C') {
+  series = series.filter(s => s.pts.length > 1);
+  if (!series.length) { el.innerHTML = ''; return; }
+  const W = el.clientWidth || 320, H = 200, P = { l: 36, r: 38, t: 10, b: 26 };
+  const all = series.flatMap(s => s.pts);
+  const t0 = Math.min(...all.map(p => p.t)), t1 = Math.max(...all.map(p => p.t));
+  const vmin = Math.min(...all.map(p => p.v)), vmax = Math.max(...all.map(p => p.v));
+  const step = [5, 10, 20, 25, 50].find(s => (Math.ceil(vmax / s) - Math.floor(vmin / s)) <= 6) || 100;
+  const lo = Math.floor(vmin / step) * step, hi = Math.max(lo + step, Math.ceil(vmax / step) * step);
+  const x = t => P.l + (t - t0) / Math.max(1, t1 - t0) * (W - P.l - P.r);
+  const y = v => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
+  // uśrednienie do ~1 punktu na piksel; przerwa w danych (> 3% zakresu, min. 30 min) = przerwa w linii
+  const gap = Math.max(30 * 60e3, (t1 - t0) * 0.03);
+  const thin = pts => {
+    const out = [];
+    let b = null;
+    for (const p of pts) {
+      const px = Math.round(x(p.t));
+      if (b && b.px === px) { b.n++; b.t += p.t; b.v += p.v; continue; }
+      if (b) out.push({ t: b.t / b.n, v: b.v / b.n });
+      b = { px, n: 1, t: p.t, v: p.v };
+    }
+    if (b) out.push({ t: b.t / b.n, v: b.v / b.n });
+    return out;
+  };
+  const sers = series.map(s => ({ ...s, pts: thin(s.pts) }));
+  const path = pts => pts.map((p, i) => `${i && p.t - pts[i - 1].t <= gap ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const ticks = [];
+  for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(v);
+  const grid = ticks.map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" class="grid${v === 0 && lo < 0 ? ' zero' : ''}"/><text x="${P.l - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${nf(v)}°</text>`).join('');
+  const short = t1 - t0 <= 36 * 3600e3;
+  const fmtX = t => (short ? fmtTime(t) : fmtShort(t));
+  const xt = [0, 1 / 3, 2 / 3, 1].map((f, i) => { const t = t0 + f * (t1 - t0); return `<text x="${x(t)}" y="${H - 6}" class="axis" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}">${fmtX(t)}</text>`; }).join('');
+  // podpisy przy końcach linii, rozsunięte, gdy wypadają za blisko
+  const ends = sers.map(s => ({ s, ly: y(s.pts[s.pts.length - 1].v) })).sort((a, b) => a.ly - b.ly);
+  for (let i = 1; i < ends.length; i++) if (ends[i].ly - ends[i - 1].ly < 13) ends[i].ly = ends[i - 1].ly + 13;
+  const labels = ends.map(e => `<text x="${W - P.r + 6}" y="${e.ly + 4}" class="axis end-label">${esc(e.s.short || e.s.label)}</text>`).join('');
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(series.map(s => s.label).join(' i '))}">
+    ${grid}${xt}
+    ${sers.map(s => `<path d="${path(s.pts)}" class="tline ${s.cls}"/>`).join('')}
+    ${labels}
+    <g class="hover" visibility="hidden"><line class="cross" y1="${P.t}" y2="${H - P.b}"/>${sers.map(s => `<circle r="4.5" class="tdot ${s.cls}"/>`).join('')}</g>
+    <rect x="${P.l}" y="0" width="${W - P.l - P.r}" height="${H}" fill="transparent"/>
+  </svg><div class="tip" hidden></div>`;
+  const svg = el.querySelector('svg'), g = el.querySelector('.hover'), tip = el.querySelector('.tip');
+  const dots = [...g.querySelectorAll('circle')];
+  const near = (pts, t) => { let b = pts[0]; for (const p of pts) if (Math.abs(p.t - t) < Math.abs(b.t - t)) b = p; return Math.abs(b.t - t) <= gap ? b : null; };
+  const move = ev => {
+    const r = svg.getBoundingClientRect();
+    const t = t0 + Math.min(1, Math.max(0, (ev.clientX - r.left - P.l) / (W - P.l - P.r))) * (t1 - t0);
+    const hits = sers.map(s => near(s.pts, t));
+    const ref = hits.find(Boolean);
+    if (!ref) return hide();
+    const cx = x(ref.t);
+    g.setAttribute('visibility', 'visible');
+    g.querySelector('line').setAttribute('x1', cx); g.querySelector('line').setAttribute('x2', cx);
+    hits.forEach((h, i) => { dots[i].setAttribute('visibility', h ? 'visible' : 'hidden'); if (h) { dots[i].setAttribute('cx', x(h.t)); dots[i].setAttribute('cy', y(h.v)); } });
+    tip.hidden = false;
+    tip.innerHTML = `<b>${short ? fmtTime(ref.t) : `${fmtShort(ref.t)}, ${fmtTime(ref.t)}`}</b>${sers.map((s, i) => hits[i] ? `<br><span class="sw ${s.cls}"></span>${esc(s.label)}: ${nf(hits[i].v, 1)} ${unit}` : '').join('')}`;
+    // obok celownika, a gdy się nie mieści – w pionie tam, gdzie nie zasłoni wskazanych punktów
+    const tw = tip.offsetWidth, th = tip.offsetHeight, ys = hits.filter(Boolean).map(h => y(h.v)).sort((a, b) => a - b);
+    if (cx + 12 + tw <= W || cx - 12 - tw >= 0) {
+      tip.style.left = `${cx + 12 + tw <= W ? cx + 12 : cx - 12 - tw}px`;
+      tip.style.top = `${P.t}px`;
+    } else {
+      const cand = [P.t, ...ys.slice(0, -1).map((v, i) => (v + ys[i + 1] - th) / 2), H - P.b - th];
+      const free = cand.find(top => top >= 0 && !ys.some(v => v > top - 8 && v < top + th + 8));
+      tip.style.left = `${Math.min(W - tw - 4, Math.max(4, cx - tw / 2))}px`;
+      tip.style.top = `${free ?? P.t}px`;
+    }
+  };
+  const hide = () => { g.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+  svg.addEventListener('pointermove', move);
+  svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointerleave', hide);
+}
+
 // ---------- widoki ----------
-const DOW = ['niedz.', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.'];
+const DOW =['niedz.', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.'];
 const tC = v => (v == null || !Number.isFinite(+v) ? '—' : `${nf(Math.round(v))}°`);
 
 // piec liczy poziom od ostatniego „napełniono do pełna” – częściowe dosypania doliczamy sami
@@ -1106,6 +1184,7 @@ function viewStats() {
       <p class="muted small">Spalony pellet × cena z zakupu, z którego pochodził (ostatni zakup przed dosypaniem).</p></section>` : ''}
     ${burner.length ? `<section class="card"><h3>Piec: uruchomienia na dobę</h3><div class="chart" id="burnerChart"></div>
       <p class="muted small">${bs?.perDay != null ? `Średnio <b>${nf(bs.perDay, 1)}</b> uruchomień na dobę` : 'Zbieram dane'}${bs?.avgCycleMin != null ? `, cykl pracy ok. <b>${bs.avgCycleMin >= 90 ? `${nf(bs.avgCycleMin / 60, 1)} h` : `${Math.round(bs.avgCycleMin)} min`}</b>` : ''}. Częste krótkie cykle (dużo uruchomień) zużywają zapalarkę i pogarszają spalanie – warto wtedy obniżyć moc albo poszerzyć histerezę.</p></section>` : ''}
+    ${P.piecConfigured() && C.signedIn() ? tempCard() : ''}
     ${eff.length >= 2 ? `<section class="card"><h3>Efektywność (kg na stopniodzień)</h3><div class="chart" id="effChart"></div>
       <p class="muted small">Zużycie podzielone przez „ilość zimna” (stopniodni poniżej ${nf(s.baseTemp)} °C), więc niezależne od pogody. Niższy słupek = mniej pelletu przy tej samej pogodzie, np. po regulacji pieca czy uszczelnieniu domu.</p></section>` : ''}
     <section class="card">
@@ -1120,6 +1199,34 @@ function viewStats() {
       <table class="tbl"><thead><tr><th>Data</th><th>zł/t</th><th>Dostawca</th></tr></thead><tbody>
       ${buys.map(p => `<tr><td>${fmtShort(F.parseYmd(p.date).getTime())} ${p.date.slice(0, 4)}</td><td>${money(F.pricePerKg(p) * 1000)}</td><td>${esc(supplierName(p.supplierId) || '—')}</td></tr>`).join('')}
       </tbody></table></section>` : ''}`;
+}
+
+// ---------- temperatury z pieca (statystyki eModul) ----------
+const TEMP_RANGES = [['day', 'Doba'], ['week', 'Tydzień'], ['month', 'Miesiąc']];
+let tempRange = 'day';
+try { if (TEMP_RANGES.some(([r]) => r === localStorage.getItem('pellet-temp-range'))) tempRange = localStorage.getItem('pellet-temp-range'); } catch { /* brak */ }
+
+const TEMP_SERIES = [['co', 'Temperatura CO', 'CO', 's-co'], ['out', 'Temperatura zewnętrzna', 'zewn.', 's-out']];
+
+function tempCard() {
+  const st = P.tempsState(tempRange);
+  const has = st && TEMP_SERIES.some(([k]) => st[k]?.pts.length > 1);
+  let note = '';
+  if (!st || (st.loading && !has)) note = 'Pobieram dane z pieca…';
+  else if (st.error && !has) note = `Nie udało się pobrać statystyk: ${esc(st.error)}`;
+  else if (!has) note = st.names?.length ? `Sterownik nie zapisuje temperatury CO ani zewnętrznej. Dostępne serie: ${esc(st.names.join(', '))}.` : 'Brak danych za ten okres.';
+  else if (!st.co || !st.out) note = `Brak serii: ${!st.co ? 'temperatura CO' : 'temperatura zewnętrzna'}.`;
+  return `<section class="card"><h3>Piec: temperatura CO i zewnętrzna</h3>
+    <div class="seg" role="group" aria-label="Zakres">${TEMP_RANGES.map(([r, l]) => `<button type="button" data-act="tempRange" data-r="${r}" aria-pressed="${r === tempRange}">${l}</button>`).join('')}</div>
+    ${has ? `<div class="legend">${TEMP_SERIES.filter(([k]) => st[k]).map(([, l, , cls]) => `<span><i class="sw ${cls}"></i>${l}</span>`).join('')}</div>` : ''}
+    <div class="chart" id="tempChart"></div>
+    ${note ? `<p class="muted small">${note}</p>` : ''}</section>`;
+}
+
+function drawTempChart(el) {
+  const st = P.tempsState(tempRange);
+  if (st) drawLineChart(el, TEMP_SERIES.filter(([k]) => st[k]).map(([k, label, short, cls]) => ({ label, short, cls, pts: st[k].pts })));
+  P.refreshTemps(tempRange, C.idToken).then(changed => { if (changed && current() === 'statystyki') safeRender(); });
 }
 
 function seasonsTable() {
@@ -1255,6 +1362,8 @@ function drawCharts() {
   if (blc) drawBarChart(blc, B.monthlyTotals(data.bills), v => money(v, 2));
   const ec = $('#effChart');
   if (ec) drawBarChart(ec, efficiencyByMonth(), v => `${nf(v, 2)} kg na stopniodzień`);
+  const tc = $('#tempChart');
+  if (tc) drawTempChart(tc);
   const bc = $('#burnerChart');
   if (bc) drawBarChart(bc, burnerByDay(), (v, it) => `${v} ${v === 1 ? 'uruchomienie' : v % 10 >= 2 && v % 10 <= 4 && (v % 100 < 10 || v % 100 >= 20) ? 'uruchomienia' : 'uruchomień'} · ${nf(it.hours, 1)} h pracy`);
 }
@@ -1337,6 +1446,10 @@ document.addEventListener('click', async e => {
       return;
     case 'notif': return notifDialog();
     case 'stateInfo': return toast(stateDetails(), null, 7000);
+    case 'tempRange':
+      tempRange = d.r;
+      try { localStorage.setItem('pellet-temp-range', d.r); } catch { /* brak */ }
+      return safeRender();
     case 'refillAdd':
       if ($('#dlg').open) $('#dlg').close();
       return fillForm(null, { ts: Number(d.ts), bags: d.bags ? Number(d.bags) : 1, note: 'wykryte przez piec' });

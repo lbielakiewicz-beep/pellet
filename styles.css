@@ -17,6 +17,8 @@
   --info: #3d5a80;
   --info-bg: #e7eef7;
   --grid: #ebe4dd;
+  --s-co: #c2410c;
+  --s-out: #2563b8;
   --radius: 16px;
   --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 14px rgb(0 0 0 / 4%);
   color-scheme: light dark;
@@ -41,6 +43,8 @@
     --info: #9dbbe0;
     --info-bg: #1b2533;
     --grid: #2f2926;
+    --s-co: #e36a1c;
+    --s-out: #4a90e2;
     --shadow: none;
   }
 }
@@ -192,6 +196,17 @@ h3.pad { margin-top: 4px; }
 .chart .marker { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .chart .cross { stroke: var(--muted); stroke-width: 1; }
 .chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.chart .grid.zero { stroke: var(--muted); opacity: .5; }
+.chart .tline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .tdot { stroke: var(--surface); stroke-width: 2; }
+.tline.s-co { stroke: var(--s-co); } .tdot.s-co, .sw.s-co { fill: var(--s-co); background: var(--s-co); }
+.tline.s-out { stroke: var(--s-out); } .tdot.s-out, .sw.s-out { fill: var(--s-out); background: var(--s-out); }
+.chart .end-label { fill: var(--text); font-weight: 600; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--text); margin: 0 0 8px; }
+.seg { display: inline-flex; gap: 2px; padding: 3px; margin: 0 0 10px; border-radius: 10px; background: var(--surface2); }
+.seg button { font: inherit; font-size: 13px; border: 0; border-radius: 8px; padding: 6px 12px; background: transparent; color: var(--muted); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
 .tip {
   position: absolute; pointer-events: none; white-space: nowrap;
   background: var(--text); color: var(--bg);
