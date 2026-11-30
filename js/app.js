@@ -1167,7 +1167,7 @@ function viewStatsBills() {
 }
 
 function viewStatsPiec() {
-  if (!data.fills.length && !data.purchases.length) return `<p class="muted pad">Statystyki zużycia pojawią się, gdy dodasz pierwsze dosypania.</p>${P.piecConfigured() && C.signedIn() ? tempCard() : ''}`;
+  if (!data.fills.length && !data.purchases.length) return `<p class="muted pad">Statystyki zużycia pojawią się, gdy dodasz pierwsze dosypania.</p>${P.piecConfigured() && C.signedIn() ? tempCard() + coCard() : ''}`;
   const s = data.settings;
   const c = compute();
   const now = Date.now();
@@ -1224,7 +1224,7 @@ function viewStatsPiec() {
       <p class="muted small">Spalony pellet × cena z zakupu, z którego pochodził (ostatni zakup przed dosypaniem).</p></section>` : ''}
     ${burner.length ? `<section class="card"><h3>Piec: uruchomienia na dobę</h3><div class="chart" id="burnerChart"></div>
       <p class="muted small">${bs?.perDay != null ? `Średnio <b>${nf(bs.perDay, 1)}</b> uruchomień na dobę` : 'Zbieram dane'}${bs?.avgCycleMin != null ? `, cykl pracy ok. <b>${bs.avgCycleMin >= 90 ? `${nf(bs.avgCycleMin / 60, 1)} h` : `${Math.round(bs.avgCycleMin)} min`}</b>` : ''}. Częste krótkie cykle (dużo uruchomień) zużywają zapalarkę i pogarszają spalanie – warto wtedy obniżyć moc albo poszerzyć histerezę.</p></section>` : ''}
-    ${P.piecConfigured() && C.signedIn() ? tempCard() : ''}
+    ${P.piecConfigured() && C.signedIn() ? tempCard() + coCard() : ''}
     ${eff.length >= 2 ? `<section class="card"><h3>Efektywność (kg na stopniodzień)</h3><div class="chart" id="effChart"></div>
       <p class="muted small">Zużycie podzielone przez „ilość zimna” (stopniodni poniżej ${nf(s.baseTemp)} °C), więc niezależne od pogody. Niższy słupek = mniej pelletu przy tej samej pogodzie, np. po regulacji pieca czy uszczelnieniu domu.</p></section>` : ''}
     <section class="card">
@@ -1261,6 +1261,38 @@ function tempCard() {
     ${has ? `<div class="legend">${TEMP_SERIES.filter(([k]) => st[k]).map(([, l, , cls]) => `<span><i class="sw ${cls}"></i>${l}</span>`).join('')}</div>` : ''}
     <div class="chart" id="tempChart"></div>
     ${note ? `<p class="muted small">${note}</p>` : ''}</section>`;
+}
+
+const CO_HOURS = 5;
+
+/** Temperatura CO z ostatnich godzin: ze statystyk eModul (doba), a gdy ich brak – z odczytów Workera co 5 min. */
+function coRecent() {
+  const from = Date.now() - CO_HOURS * 3600e3;
+  const st = P.tempsState('day');
+  let pts = (st?.co?.pts || []).filter(p => p.t >= from);
+  let src = 'emodul';
+  if (pts.length < 2) {
+    pts = P.piec().rows.filter(r => r[0] >= from && r[3] != null).map(r => ({ t: r[0], v: r[3] })).sort((a, b) => a.t - b.t);
+    src = 'kv';
+  }
+  return { pts, src, loading: !st || st.loading };
+}
+
+function coCard() {
+  const { pts, loading } = coRecent();
+  const now = P.piec().status?.tempCO;
+  const vals = pts.map(p => p.v);
+  const note = pts.length < 2 ? (loading ? 'Pobieram dane z pieca…' : `Brak odczytów temperatury CO z ostatnich ${CO_HOURS} godzin.`)
+    : `${now != null ? `Teraz <b>${nf(now, 1)} °C</b> · ` : ''}min. ${nf(Math.min(...vals), 1)} °C · maks. ${nf(Math.max(...vals), 1)} °C`;
+  return `<section class="card"><h3>Temperatura CO – ostatnie ${CO_HOURS} godzin</h3>
+    <div class="chart" id="coChart"></div>
+    <p class="muted small">${note}</p></section>`;
+}
+
+function drawCoChart(el) {
+  const { pts } = coRecent();
+  if (pts.length > 1) drawLineChart(el, [{ label: 'Temperatura CO', short: 'CO', cls: 's-co', pts }]);
+  if (tempRange !== 'day') P.refreshTemps('day', C.idToken).then(changed => { if (changed && current() === 'statystyki') safeRender(); });
 }
 
 function drawTempChart(el) {
@@ -1404,6 +1436,8 @@ function drawCharts() {
   if (ec) drawBarChart(ec, efficiencyByMonth(), v => `${nf(v, 2)} kg na stopniodzień`);
   const tc = $('#tempChart');
   if (tc) drawTempChart(tc);
+  const coc = $('#coChart');
+  if (coc) drawCoChart(coc);
   const bc = $('#burnerChart');
   if (bc) drawBarChart(bc, burnerByDay(), (v, it) => `${v} ${v === 1 ? 'uruchomienie' : v % 10 >= 2 && v % 10 <= 4 && (v % 100 < 10 || v % 100 >= 20) ? 'uruchomienia' : 'uruchomień'} · ${nf(it.hours, 1)} h pracy`);
 }
