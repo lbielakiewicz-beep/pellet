@@ -27,7 +27,7 @@ Model pogodowy włącza się po ok. 2 tygodniach wpisów (min. 4 okresy między 
 Zakładka **Opłaty**: faktury za media, stałe opłaty i inne wydatki.
 
 - **Stałe opłaty** (domyślnie: prąd co miesiąc, woda i ścieki co 2 miesiące, telefony i internet co miesiąc – z fakturą; śmieci co miesiąc – stała kwota bez faktury). Rodzaje, częstotliwość i kwoty zmienisz przyciskiem ⋯.
-- Opłata **z fakturą**: wpisujesz fakturę (kwota, termin). Gdy następna spóźnia się o ponad 10 dni względem poprzedniej, aplikacja przypomina.
+- Opłata **z fakturą**: wpisujesz fakturę (kwota, termin). W miesiącu, w którym ma przyjść następna faktura (data ostatniej + okres), aplikacja przypomina, żeby ją wpisać; 5 dni po spodziewanej dacie – ostrzega.
 - Opłata **bez faktury** (stała kwota): aplikacja sama pokazuje ją do zapłaty w każdym okresie (od miesiąca ustawienia kwoty) – wystarczy „Zapłacone”.
 - **Inny wydatek**: dowolna nazwa i kwota.
 - Dzwonek i pulpit przypominają o terminach (3 dni przed i po terminie).

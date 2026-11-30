@@ -629,7 +629,7 @@ function notifications() {
     out.push({ id: `bill:${b.id || `${b.kind}:${b.period}`}:${b.due}:${left < 0 ? 'late' : 'soon'}`, level: left < 0 ? 'crit' : 'warn', html: `<b>${esc(b.name)}</b> – ${money(b.amount, 2)}, ${left < 0 ? `po terminie (${fmtShort(F.parseYmd(b.due))})` : left === 0 ? 'termin dziś' : `termin ${fmtDate(F.parseYmd(b.due))}`}. <a href="#oplaty">Opłaty</a>` });
   }
   for (const x of B.missingInvoices(data.settings, data.bills)) {
-    out.push({ id: `miss:${x.kind.id}:${x.next}`, level: 'info', html: `Nie ma jeszcze faktury: <b>${esc(x.kind.name)}</b> (powinna przyjść ok. ${fmtDate(F.parseYmd(x.next))}). <a href="#oplaty">Opłaty</a>` });
+    out.push({ id: `miss:${x.kind.id}:${x.next}:${x.late ? 'late' : 'due'}`, level: x.late ? 'warn' : 'info', html: `${missText(x)} <a href="#oplaty">Opłaty</a>` });
   }
   const empty = !data.fills.length && !data.purchases.length && !data.inventories.length;
   if (!empty) {
@@ -895,6 +895,14 @@ function billDueRow(b) {
   </div>`;
 }
 
+/** Przypomnienie o fakturze, której jeszcze nie wpisano. */
+function missText(x) {
+  const when = fmtDate(F.parseYmd(x.next));
+  return x.late
+    ? `Nie wpisano faktury: <b>${esc(x.kind.name)}</b> – powinna była przyjść ok. ${when}. Sprawdź pocztę i wpisz kwotę.`
+    : `W tym miesiącu przychodzi faktura: <b>${esc(x.kind.name)}</b> (ok. ${when}). Wpisz kwotę, gdy przyjdzie.`;
+}
+
 /** Baner na pulpicie: rachunki z terminem w ciągu 7 dni albo po terminie. */
 function billsBanner() {
   const soon = B.toPay(data.settings, data.bills).filter(b => b.due && B.daysLeft(b.due) <= 7);
@@ -922,7 +930,7 @@ function viewBills() {
         ${pay.length > 1 ? `<div class="irow due-sum"><span>Razem</span><b>${money(sum, 2)}</b></div>` : ''}</section>`
     : data.bills.length ? `<div class="status ok">${ICON.ok}<span>Wszystko zapłacone.</span></div>` : '';
 
-  const missHtml = missing.map(x => `<div class="status info">${ICON.warn}<span>Nie ma jeszcze faktury: <b>${esc(x.kind.name)}</b> – powinna przyjść ok. ${fmtDate(F.parseYmd(x.next))}.
+  const missHtml = missing.map(x => `<div class="status ${x.late ? 'warn' : 'info'}">${ICON.warn}<span>${missText(x)}
     <span class="row-btns"><button class="btn primary" data-act="billAdd" data-kind="${esc(x.kind.id)}">Dodaj fakturę</button></span></span></div>`).join('');
 
   const kindsHtml = ks.map(k => {

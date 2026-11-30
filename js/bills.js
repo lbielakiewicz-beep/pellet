@@ -17,8 +17,8 @@ export const DEFAULT_KINDS = [
   { id: 'smieci', name: 'Śmieci', every: 1, invoice: false, amount: null, dueDay: 15, since: null },
 ];
 
-/** Ile dni po spodziewanym terminie uznajemy, że faktura nie przyszła. */
-const INVOICE_GRACE = 10;
+/** Ile dni po spodziewanej dacie faktury przypomnienie zmienia się w ostrzeżenie. */
+const INVOICE_GRACE = 5;
 
 export const kinds = settings => (Array.isArray(settings.billKinds) ? settings.billKinds : DEFAULT_KINDS);
 export const ym = s => s.slice(0, 7);
@@ -80,10 +80,13 @@ export function kindInfo(k, bills, today = ymd(Date.now())) {
   // okres objęty fakturami: od najstarszej do najnowszej + okres rozliczeniowy ostatniej
   const span = year.length ? Math.min(12, monthDiff(ym(year[year.length - 1].date), ym(year[0].date)) + (k.every || 1)) : 0;
   const monthly = year.length ? year.reduce((s, b) => s + b.amount, 0) / span : null;
-  return { last, next, missing: !!(next && daysLeft(next, today) < -INVOICE_GRACE), monthly };
+  // w miesiącu, w którym ma przyjść faktura, a jej nie wpisano – przypominamy; po spodziewanej dacie – ostrzegamy
+  const missing = !!(next && monthDiff(ym(next), ym(today)) >= 0);
+  const late = missing && daysLeft(next, today) < -INVOICE_GRACE;
+  return { last, next, missing, late, monthly };
 }
 
-/** Faktury, które powinny już przyjść, a ich nie ma. */
+/** Faktury, których czas przyszedł (miesiąc spodziewanej faktury), a nie zostały wpisane. */
 export function missingInvoices(settings, bills, today = ymd(Date.now())) {
   return kinds(settings).filter(k => k.invoice).map(k => ({ kind: k, ...kindInfo(k, bills, today) })).filter(x => x.missing);
 }
