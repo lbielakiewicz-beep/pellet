@@ -1,6 +1,6 @@
 {
-  "name": "Pellet – zużycie i zapas",
-  "short_name": "Pellet",
+  "name": "Mój dom",
+  "short_name": "Mój dom",
   "description": "Zużycie i zakupy pelletu, prognoza, na ile wystarczy zapas",
   "lang": "pl",
   "start_url": "./#pulpit",

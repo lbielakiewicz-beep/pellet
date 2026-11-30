@@ -3,6 +3,7 @@ import * as F from './forecast.js';
 import { getWeather, geocode, tempLookup, weatherInfo } from './weather.js';
 import * as C from './cloud.js';
 import * as P from './piec.js';
+import * as B from './bills.js';
 
 const DAY = F.DAY;
 let data = S.load();
@@ -257,7 +258,7 @@ function purchaseForm(existing) {
   const e = existing || {};
   openForm({
     title: existing ? 'Edytuj zakup' : 'Nowy zakup pelletu',
-    intro: data.suppliers.length ? '' : '<p class="muted">Dostawców dodasz w zakładce „Dostawcy”.</p>',
+    intro: data.suppliers.length ? '' : '<p class="muted">Dostawców dodasz w Ustawieniach → Dostawcy.</p>',
     fields: [
       { name: 'date', label: 'Data dostawy', type: 'date', value: e.date || F.ymd(Date.now()), required: true },
       { name: 'qty', label: 'Ilość', type: 'number', value: e.qty ?? (existing ? '' : 1), required: true, half: true, autofocus: !existing },
@@ -324,6 +325,98 @@ function supplierForm(existing) {
       persist();
     } : null,
   });
+}
+
+// --- opłaty ---
+const round2 = n => Math.round(n * 100) / 100;
+const findKind = id => B.kinds(data.settings).find(k => k.id === id);
+const monthName = m => { const s = F.parseYmd(`${m}-01`).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }); return s.charAt(0).toUpperCase() + s.slice(1); };
+
+function billForm(existing, pre = {}) {
+  const e = existing || {};
+  const ks = B.kinds(data.settings);
+  const kindVal = existing ? e.kind || '' : pre.kind ?? (ks[0]?.id || '');
+  const k = findKind(kindVal);
+  const opts = [...ks.map(x => ({ value: x.id, label: x.name })), { value: '', label: 'Inny wydatek' }];
+  if (e.kind && !findKind(e.kind)) opts.unshift({ value: e.kind, label: e.name });
+  const today = F.ymd(Date.now());
+  const isOther = !kindVal;
+  openForm({
+    title: existing ? 'Edytuj wydatek' : isOther ? 'Inny wydatek' : k?.invoice ? `Faktura: ${k.name}` : `Opłata: ${k?.name || ''}`,
+    fields: [
+      { name: 'kind', label: 'Rodzaj', type: 'select', value: kindVal, options: opts },
+      { name: 'name', label: isOther ? 'Na co' : 'Opis (opcjonalnie)', value: existing && e.name !== findKind(e.kind)?.name ? e.name : '', placeholder: isOther ? 'np. ubezpieczenie domu, kominiarz' : k?.name || '', autofocus: isOther && !existing },
+      { name: 'amount', label: 'Kwota (zł)', type: 'number', value: e.amount ?? pre.amount ?? '', required: true, half: true, autofocus: !isOther && !existing },
+      { name: 'date', label: isOther || !k?.invoice ? 'Data' : 'Data faktury', type: 'date', value: e.date || today, required: true, half: true },
+      { name: 'due', label: 'Termin płatności', type: 'date', value: e.due || '', half: true, hint: 'puste = bez terminu' },
+      { name: 'paid', label: 'Zapłacono dnia', type: 'date', value: existing ? e.paid || '' : pre.paid ?? (isOther || !k?.invoice ? today : ''), half: true, hint: 'puste = do zapłaty' },
+      { name: 'note', label: 'Notatka', type: 'textarea', value: e.note || '', placeholder: 'np. nr faktury, okres rozliczeniowy' },
+    ],
+    onSubmit: v => {
+      const amount = num(v.amount);
+      if (!(amount > 0)) return 'Podaj kwotę większą od zera.';
+      if (!v.date) return 'Podaj datę.';
+      const kk = findKind(v.kind);
+      const name = v.name.trim() || kk?.name || (v.kind && e.kind === v.kind ? e.name : '');
+      if (!name) return 'Napisz, na co był wydatek.';
+      const rec = { kind: v.kind || null, name, amount: round2(amount), date: v.date, due: v.due || null, paid: v.paid || null, note: v.note.trim() };
+      if (existing) Object.assign(existing, rec);
+      else data.bills.push({ id: S.uid(), period: null, ...rec });
+      persist();
+      if (!existing) toast(`Dodano: ${name} ${money(amount, 2)}`);
+    },
+    onDelete: existing ? () => { data.bills = data.bills.filter(x => x !== existing); persist(); } : null,
+  });
+}
+
+function billKindForm(existing) {
+  const e = existing || { every: 1, invoice: true };
+  openForm({
+    title: existing ? `Stała opłata: ${e.name}` : 'Nowa stała opłata',
+    intro: '<p class="muted small">Z fakturą – aplikacja przypomni, gdy faktura się spóźnia. Bez faktury (stała kwota) – sama pokaże opłatę do zapłaty w każdym okresie.</p>',
+    fields: [
+      { name: 'name', label: 'Nazwa', value: e.name || '', required: true, autofocus: !existing, placeholder: 'np. gaz, ubezpieczenie domu' },
+      { name: 'every', label: 'Jak często', type: 'select', value: e.every || 1, half: true, options: [1, 2, 3, 6, 12].map(n => ({ value: n, label: B.everyLabel(n) })) },
+      { name: 'invoice', label: 'Faktura', type: 'select', value: e.invoice ? '1' : '0', half: true, options: [{ value: '1', label: 'przychodzi faktura' }, { value: '0', label: 'bez faktury' }] },
+      { name: 'amount', label: 'Stała kwota (zł)', type: 'number', value: e.amount ?? '', half: true, hint: 'dla opłat bez faktury' },
+      { name: 'dueDay', label: 'Płatne do (dzień miesiąca)', type: 'number', value: e.dueDay ?? '', half: true, hint: 'dla opłat bez faktury' },
+    ],
+    onSubmit: v => {
+      const name = v.name.trim();
+      if (!name) return 'Podaj nazwę.';
+      const invoice = v.invoice === '1';
+      const amount = v.amount === '' ? null : num(v.amount);
+      if (amount != null && !(amount > 0)) return 'Kwota ma zły format.';
+      const dueDay = v.dueDay === '' ? null : Math.round(num(v.dueDay));
+      if (dueDay != null && !(dueDay >= 1 && dueDay <= 31)) return 'Dzień miesiąca: od 1 do 31.';
+      if (!invoice && !amount) return 'Opłata bez faktury potrzebuje stałej kwoty.';
+      const rec = { name, every: Number(v.every), invoice, amount: amount == null ? null : round2(amount), dueDay };
+      // od kiedy naliczać opłatę bez faktury: od bieżącego miesiąca (wcześniejsze płaciło się poza aplikacją)
+      rec.since = !invoice ? e.since || B.ym(F.ymd(Date.now())) : null;
+      const ks = B.kinds(data.settings);
+      data.settings.billKinds = existing ? ks.map(x => (x.id === existing.id ? { ...x, ...rec } : { ...x })) : [...ks.map(x => ({ ...x })), { id: S.uid(), ...rec }];
+      persist();
+    },
+    onDelete: existing ? () => {
+      data.settings.billKinds = B.kinds(data.settings).filter(x => x.id !== existing.id).map(x => ({ ...x }));
+      persist();
+      toast('Usunięto rodzaj opłaty – wpisane rachunki zostały');
+    } : null,
+  });
+}
+
+function payBill(b) {
+  const today = F.ymd(Date.now());
+  if (b.virtual) {
+    const rec = { id: S.uid(), kind: b.kind, name: b.name, amount: b.amount, date: today, due: b.due, paid: today, period: b.period, note: '' };
+    data.bills.push(rec);
+    persist();
+    toast(`Zapłacono: ${b.name} ${money(b.amount, 2)}`, () => { data.bills = data.bills.filter(x => x.id !== rec.id); persist(); });
+  } else {
+    b.paid = today;
+    persist();
+    toast(`Zapłacono: ${b.name} ${money(b.amount, 2)}`, () => { b.paid = null; persist(); });
+  }
 }
 
 // ---------- wykresy (SVG) ----------
@@ -524,6 +617,14 @@ function notifications() {
       if (!p.online) out.push({ id: `offline:${F.ymd(Date.now())}`, level: 'warn', ts: p.ts, html: `Sterownik pieca jest offline (ostatni odczyt ${fmtShort(p.ts)} ${fmtTime(p.ts)}).` });
     }
   }
+  for (const b of B.toPay(data.settings, data.bills)) {
+    const left = B.daysLeft(b.due);
+    if (left == null || left > 3) continue;
+    out.push({ id: `bill:${b.id || `${b.kind}:${b.period}`}:${b.due}:${left < 0 ? 'late' : 'soon'}`, level: left < 0 ? 'crit' : 'warn', html: `<b>${esc(b.name)}</b> – ${money(b.amount, 2)}, ${left < 0 ? `po terminie (${fmtShort(F.parseYmd(b.due))})` : left === 0 ? 'termin dziś' : `termin ${fmtDate(F.parseYmd(b.due))}`}. <a href="#oplaty">Opłaty</a>` });
+  }
+  for (const x of B.missingInvoices(data.settings, data.bills)) {
+    out.push({ id: `miss:${x.kind.id}:${x.next}`, level: 'info', html: `Nie ma jeszcze faktury: <b>${esc(x.kind.name)}</b> (powinna przyjść ok. ${fmtDate(F.parseYmd(x.next))}). <a href="#oplaty">Opłaty</a>` });
+  }
   const empty = !data.fills.length && !data.purchases.length && !data.inventories.length;
   if (!empty) {
     const c = compute();
@@ -609,7 +710,7 @@ function weatherPanel() {
 
 function viewDashboard() {
   const empty = !data.fills.length && !data.purchases.length && !data.inventories.length;
-  if (empty) return viewOnboarding();
+  if (empty) return billsBanner() + viewOnboarding();
   const c = compute();
   const s = data.settings;
   const todayBags = data.fills.filter(f => F.startOfDay(f.ts) === F.startOfDay(c.now)).reduce((a, f) => a + f.bags, 0);
@@ -663,6 +764,7 @@ function viewDashboard() {
   const backupDue = !s.lastBackup || c.now - s.lastBackup > 30 * DAY;
 
   return `
+    ${billsBanner()}
     <section class="card hero">
       <div class="stock">
         <div class="stock-info"><span class="label">W magazynie</span><span class="val">${bags(Math.max(0, c.stock))}</span><span class="muted">${nf(Math.max(0, c.stock))} kg</span>${todayBags ? `<span class="muted small">· dziś dosypano ${nf(todayBags, 1)} ${wordBags(todayBags)}</span>` : ''}</div>
@@ -747,6 +849,7 @@ function viewPurchases() {
 
 function viewSuppliers() {
   return `
+    <a class="btn ghost back" href="#wiecej">← Ustawienia</a>
     <button class="btn primary wide" data-act="supplier">+ Dodaj dostawcę</button>
     ${data.suppliers.map(s => {
       const ps = data.purchases.filter(p => p.supplierId === s.id).sort((a, b) => b.date.localeCompare(a.date));
@@ -763,6 +866,98 @@ function viewSuppliers() {
         ${s.phone ? `<a class="btn secondary call" href="tel:${esc(s.phone.replace(/\s/g, ''))}">${ICON.phone} ${esc(s.phone)}</a>` : ''}
       </div>`;
     }).join('') || '<p class="muted pad">Brak dostawców.</p>'}`;
+}
+
+/** Termin rachunku jako tekst + klasa koloru. */
+function dueText(b, today = F.ymd(Date.now())) {
+  const d = B.daysLeft(b.due, today);
+  if (d == null) return ['bez terminu', 'muted'];
+  if (d < 0) return [`po terminie (${fmtShort(F.parseYmd(b.due))})`, 'txt-crit'];
+  if (d === 0) return ['termin dziś', 'txt-warn'];
+  if (d <= 3) return [`termin za ${d} ${wordDays(d)}`, 'txt-warn'];
+  return [`termin ${fmtDate(F.parseYmd(b.due))}`, 'muted'];
+}
+
+function billDueRow(b) {
+  const [txt, cls] = dueText(b);
+  const what = b.virtual ? `za ${monthName(b.period).toLowerCase()}` : b.note ? esc(b.note) : '';
+  const main = `<b>${esc(b.name)}</b><small class="${cls}">${txt}</small>${what ? `<small class="muted">${what}</small>` : ''}`;
+  return `<div class="due-row">
+    ${b.virtual ? `<span class="main">${main}</span>` : `<button class="main" data-edit-bill="${b.id}">${main}</button>`}
+    <span class="amt">${money(b.amount, 2)}</span>
+    <button class="btn secondary" data-act="billPay" ${b.virtual ? `data-kind="${esc(b.kind)}" data-period="${b.period}"` : `data-id="${b.id}"`}>Zapłacone</button>
+  </div>`;
+}
+
+/** Baner na pulpicie: rachunki z terminem w ciągu 7 dni albo po terminie. */
+function billsBanner() {
+  const soon = B.toPay(data.settings, data.bills).filter(b => b.due && B.daysLeft(b.due) <= 7);
+  if (!soon.length) return '';
+  const late = soon.some(b => B.daysLeft(b.due) < 0);
+  const sum = soon.reduce((s, b) => s + b.amount, 0);
+  return `<a class="status ${late ? 'crit' : 'warn'}" href="#oplaty">${ICON[late ? 'crit' : 'warn']}<span>Do zapłaty: <b>${soon.map(b => esc(b.name)).join(', ')}</b> – ${money(sum, 2)}<br><small>${late ? 'jest rachunek po terminie' : `najbliższy termin ${fmtDate(F.parseYmd(soon[0].due))}`}</small></span></a>`;
+}
+
+function viewBills() {
+  const today = F.ymd(Date.now());
+  const ks = B.kinds(data.settings);
+  const pay = B.toPay(data.settings, data.bills, today);
+  const missing = B.missingInvoices(data.settings, data.bills, today);
+  const sum = pay.reduce((s, b) => s + b.amount, 0);
+  const thisMonth = B.ym(today), year = today.slice(0, 4);
+  const monthSum = data.bills.filter(b => B.ym(b.date) === thisMonth).reduce((s, b) => s + b.amount, 0);
+  const yearSum = data.bills.filter(b => b.date.startsWith(year)).reduce((s, b) => s + b.amount, 0);
+  const last12 = B.monthlyTotals(data.bills, 12, today);
+  const used = last12.findIndex(m => m.v > 0);
+  const avg = used < 0 ? null : last12.slice(used).reduce((s, m) => s + m.v, 0) / (12 - used);
+
+  const toPayHtml = pay.length
+    ? `<section class="card"><h3>Do zapłaty</h3><div class="due-list">${pay.map(billDueRow).join('')}</div>
+        ${pay.length > 1 ? `<div class="irow due-sum"><span>Razem</span><b>${money(sum, 2)}</b></div>` : ''}</section>`
+    : data.bills.length ? `<div class="status ok">${ICON.ok}<span>Wszystko zapłacone.</span></div>` : '';
+
+  const missHtml = missing.map(x => `<div class="status info">${ICON.warn}<span>Nie ma jeszcze faktury: <b>${esc(x.kind.name)}</b> – powinna przyjść ok. ${fmtDate(F.parseYmd(x.next))}.
+    <span class="row-btns"><button class="btn primary" data-act="billAdd" data-kind="${esc(x.kind.id)}">Dodaj fakturę</button></span></span></div>`).join('');
+
+  const kindsHtml = ks.map(k => {
+    const info = B.kindInfo(k, data.bills, today);
+    const needAmount = !k.invoice && !(k.amount > 0);
+    const sub = [B.everyLabel(k.every || 1), k.invoice ? 'faktura' : k.amount > 0 ? `${money(k.amount, 2)}${k.dueDay ? `, do ${k.dueDay}. dnia` : ''}` : '<span class="txt-warn">ustaw kwotę</span>'];
+    const right = info.last ? `<b>${money(info.last.amount, 2)}</b><small class="muted">${fmtShort(F.parseYmd(info.last.date))}</small>` : '<small class="muted">brak wpisów</small>';
+    const more = [info.monthly != null && k.every > 1 ? `śr. ${money(info.monthly)}/mies.` : '', info.next && !info.missing ? `następna ok. ${fmtShort(F.parseYmd(info.next))}` : ''].filter(Boolean).join(' · ');
+    return `<div class="kind-row">
+      <button class="main" data-act="${needAmount ? 'billKind' : 'billAdd'}" data-kind="${esc(k.id)}"><b>${esc(k.name)}</b><small class="muted">${sub.join(' · ')}</small>${more ? `<small class="muted">${more}</small>` : ''}</button>
+      <span class="last">${right}</span>
+      <button class="btn ghost icon" data-act="billKind" data-kind="${esc(k.id)}" aria-label="Ustawienia: ${esc(k.name)}">⋯</button>
+    </div>`;
+  }).join('');
+
+  const hist = data.bills.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.id < a.id ? -1 : 1)).slice(0, 300);
+  const groups = new Map();
+  for (const b of hist) { const m = B.ym(b.date); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(b); }
+  const histHtml = [...groups.entries()].map(([m, arr]) => `<div class="group"><div class="ghead"><span>${monthName(m)}</span><span class="muted">${money(arr.reduce((s, b) => s + b.amount, 0), 2)}</span></div>
+    ${arr.map(b => `<button class="row" data-edit-bill="${b.id}"><span class="time">${fmtShort(F.parseYmd(b.date))}</span><span class="main">${esc(b.name)}<small>${b.paid ? `zapłacono ${fmtShort(F.parseYmd(b.paid))}` : '<span class="txt-warn">do zapłaty</span>'}${b.note ? ` · ${esc(b.note)}` : ''}</small></span><span class="amt">${money(b.amount, 2)}</span></button>`).join('')}
+  </div>`).join('');
+
+  return `
+    <section class="quick">
+      <button class="btn primary" data-act="billAdd">+ Faktura / rachunek</button>
+      <button class="btn secondary" data-act="billOther">Inny wydatek</button>
+    </section>
+    ${toPayHtml}
+    ${missHtml}
+    ${data.bills.length ? `<section class="tiles three">
+      <div class="tile"><span class="label">${esc(monthName(thisMonth).split(' ')[0])}</span><span class="v">${money(monthSum)}</span></div>
+      <div class="tile"><span class="label">Średnio / mies.</span><span class="v">${avg != null ? money(avg) : '—'}</span></div>
+      <div class="tile"><span class="label">Rok ${year}</span><span class="v">${money(yearSum)}</span></div>
+    </section>
+    <section class="card"><h3>Wydatki miesięcznie</h3><div class="chart" id="billsChart"></div></section>` : ''}
+    <section class="card">
+      <h3>Stałe opłaty</h3>
+      <div class="kind-list">${kindsHtml || '<p class="muted small">Brak stałych opłat.</p>'}</div>
+      <button class="btn ghost wide" data-act="billKindNew">+ Dodaj stałą opłatę</button>
+    </section>
+    ${histHtml ? `<h3 class="pad">Historia</h3>${histHtml}` : '<p class="muted pad">Brak wpisów. Dodaj pierwszą fakturę – stuknij w rodzaj opłaty albo „+ Faktura / rachunek”.</p>'}`;
 }
 
 /** Ostatnie 12 miesięcy; value(fill) = ile dany wpis wnosi (domyślnie kg). */
@@ -926,7 +1121,7 @@ function viewMore() {
         ${fieldHtml({ name: 'leadDays', label: 'Czas dostawy (dni)', type: 'number', value: s.leadDays, half: true })}
         ${fieldHtml({ name: 'safetyDays', label: 'Zapas bezpieczeństwa (dni)', type: 'number', value: s.safetyDays, half: true })}
         ${fieldHtml({ name: 'baseTemp', label: 'Temp. bazowa (°C)', type: 'number', value: s.baseTemp, half: true, hint: 'powyżej niej dom nie potrzebuje grzania' })}
-        ${P.piecConfigured() ? fieldHtml({ name: 'hopperBags', label: 'Pojemność zasobnika pieca (worki)', type: 'number', value: s.hopperBags || '', half: true, hint: (() => { const c = P.hopperBags({ ...s, hopperBags: null }, data.fills); return c ? `z dosypań wychodzi ok. ${nf(c.bags, 1)}` : 'puste = wyliczę z dosypań'; })() }) : ''}
+        ${P.piecConfigured() ? fieldHtml({ name: 'hopperBags', label: 'Pojemność zasobnika pieca (worki)', type: 'number', value: s.hopperBags || '', half: true, hint: (() => { const c = P.hopperBags({ ...s, hopperBags: null }, data.fills); return `maks. ${P.HOPPER_MAX_BAGS}; ${c.estimated ? `z dosypań wychodzi ok. ${nf(c.bags, 1)}` : `puste = ${P.HOPPER_MAX_BAGS}`}`; })() }) : ''}
         ${fieldHtml({ name: 'fallbackKgPerDay', label: 'Szacowane zużycie na start (kg/dobę)', type: 'number', value: s.fallbackKgPerDay || '', hint: 'używane, dopóki nie ma własnych danych' })}
         <button class="btn primary" type="submit">Zapisz ustawienia</button>
       </form>
@@ -940,6 +1135,12 @@ function viewMore() {
       </div>
     </section>
 
+    <section class="card">
+      <h3>Dostawcy</h3>
+      <p class="small">${data.suppliers.length ? `Zapisanych dostawców: <b>${nf(data.suppliers.length)}</b>.` : '<span class="muted">Brak dostawców.</span>'}</p>
+      <a class="btn secondary wide" href="#dostawcy">Dostawcy pelletu</a>
+    </section>
+
     ${accountCard()}
 
     <section class="card">
@@ -951,7 +1152,7 @@ function viewMore() {
         <button class="btn ghost" data-act="csv">Eksport do Excela (CSV)</button>
       </div>
     </section>
-    <p class="muted small pad">Pellet · dane pogodowe: Open-Meteo.com</p>`;
+    <p class="muted small pad">Mój dom · dane pogodowe: Open-Meteo.com</p>`;
 }
 
 function accountCard() {
@@ -994,9 +1195,10 @@ function accountCard() {
 
 // ---------- routing i obsługa zdarzeń ----------
 const VIEWS = {
-  pulpit: ['Pellet', viewDashboard],
+  pulpit: ['Mój dom', viewDashboard],
   zuzycie: ['Zużycie', viewFills],
   zakupy: ['Zakupy', viewPurchases],
+  oplaty: ['Opłaty', viewBills],
   dostawcy: ['Dostawcy', viewSuppliers],
   statystyki: ['Statystyki', viewStats],
   wiecej: ['Ustawienia', viewMore],
@@ -1008,7 +1210,7 @@ function render() {
   const tab = current();
   const [title, fn] = VIEWS[tab];
   $('#title').textContent = title;
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === `#${tab}`));
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === `#${tab === 'dostawcy' ? 'wiecej' : tab}`));
   $('#view').innerHTML = fn();
   drawCharts();
   updateBell();
@@ -1029,6 +1231,8 @@ function drawCharts() {
   if (wc) drawBarChart(wc, weeklyConsumption(), v => `${nf(v)} kg · ${bags(v)}`);
   const cc = $('#costChart');
   if (cc) { const pr = priceLookup(); drawBarChart(cc, monthlyConsumption(f => f.kg * pr(f.ts)), v => money(v)); }
+  const blc = $('#billsChart');
+  if (blc) drawBarChart(blc, B.monthlyTotals(data.bills), v => money(v, 2));
   const ec = $('#effChart');
   if (ec) drawBarChart(ec, efficiencyByMonth(), v => `${nf(v, 2)} kg na stopniodzień`);
   const bc = $('#burnerChart');
@@ -1052,13 +1256,15 @@ function toCsv() {
   for (const f of data.fills) lines.push(['dosypanie', toLocalInput(f.ts).replace('T', ' '), dec(f.kg), dec(f.bags), '', '', '', '', '', q(f.note)].join(sep));
   for (const i of data.inventories) lines.push(['spis z natury', toLocalInput(i.ts).replace('T', ' '), dec(i.kg), dec(i.kg / data.settings.bagKg), '', '', '', '', '', q(i.note)].join(sep));
   for (const p of data.purchases) lines.push(['zakup', p.date, dec(p.kg), dec(p.kg / data.settings.bagKg), dec(p.goodsPrice || 0), dec(p.transport || 0), dec(F.pricePerKg(p) * 1000), q(supplierName(p.supplierId)), q(p.grade), q(p.note)].join(sep));
+  for (const b of data.bills) lines.push([b.paid ? 'opłata' : 'opłata (do zapłaty)', b.date, '', '', dec(b.amount), '', '', '', q(b.name), q(b.note)].join(sep));
   return '﻿' + lines.join('\r\n');
 }
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-act],[data-edit-fill],[data-edit-inv],[data-edit-purchase],[data-edit-supplier],[data-loc]');
+  const t = e.target.closest('[data-act],[data-edit-fill],[data-edit-inv],[data-edit-purchase],[data-edit-supplier],[data-edit-bill],[data-loc]');
   if (!t) return;
   const d = t.dataset;
+  if (d.editBill) return billForm(data.bills.find(x => x.id === d.editBill));
   if (d.editFill) return fillForm(data.fills.find(x => x.id === d.editFill));
   if (d.editInv) return inventoryForm(data.inventories.find(x => x.id === d.editInv));
   if (d.editPurchase) return purchaseForm(data.purchases.find(x => x.id === d.editPurchase));
@@ -1076,6 +1282,18 @@ document.addEventListener('click', async e => {
     case 'inventory': return inventoryForm();
     case 'purchase': return purchaseForm();
     case 'supplier': return supplierForm();
+    case 'billAdd': {
+      const k = d.kind ? findKind(d.kind) : null;
+      return billForm(null, k ? { kind: k.id, amount: !k.invoice && k.amount > 0 ? k.amount : undefined } : {});
+    }
+    case 'billOther': return billForm(null, { kind: '' });
+    case 'billKind': return billKindForm(findKind(d.kind));
+    case 'billKindNew': return billKindForm();
+    case 'billPay': {
+      const b = d.id ? data.bills.find(x => x.id === d.id) : B.fixedDue(data.settings, data.bills).find(x => x.kind === d.kind && x.period === d.period);
+      if (b) payBill(b);
+      return;
+    }
     case 'gps':
       if (!navigator.geolocation) return toast('GPS niedostępny');
       navigator.geolocation.getCurrentPosition(pos => {
@@ -1158,7 +1376,7 @@ document.addEventListener('submit', async e => {
     s.safetyDays = nn(v.safetyDays, s.safetyDays);
     s.baseTemp = Number.isFinite(num(v.baseTemp)) ? num(v.baseTemp) : s.baseTemp;
     s.fallbackKgPerDay = nn(v.fallbackKgPerDay, 0);
-    if ('hopperBags' in v) s.hopperBags = num(v.hopperBags) > 0 ? num(v.hopperBags) : null;
+    if ('hopperBags' in v) s.hopperBags = num(v.hopperBags) > 0 ? Math.min(P.HOPPER_MAX_BAGS, num(v.hopperBags)) : null;
     persist();
     toast('Zapisano ustawienia');
   } else if (f.id === 'authForm') {
@@ -1190,7 +1408,7 @@ document.addEventListener('change', async e => {
   if (!file) return;
   try {
     const imported = S.normalize(JSON.parse(await file.text()));
-    const n = imported.fills.length + imported.purchases.length;
+    const n = imported.fills.length + imported.purchases.length + imported.bills.length;
     if (!confirm(`Wczytać kopię (${n} wpisów)? Obecne dane ${C.signedIn() ? 'w chmurze (na wszystkich telefonach)' : 'na tym telefonie'} zostaną zastąpione.`)) return;
     data = imported;
     persist();

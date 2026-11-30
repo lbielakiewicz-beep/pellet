@@ -1,5 +1,5 @@
 rules_version = '2';
-// Reguły bezpieczeństwa Firestore dla aplikacji Pellet.
+// Reguły bezpieczeństwa Firestore dla aplikacji Mój dom.
 // Wklej całość w konsoli Firebase: Firestore Database → Reguły → Opublikuj.
 service cloud.firestore {
   match /databases/{db}/documents {
@@ -31,7 +31,7 @@ service cloud.firestore {
 
       match /{col}/{id} {
         allow read, write: if isMember(hid)
-          && col in ['fills', 'purchases', 'inventories', 'suppliers'];
+          && col in ['fills', 'purchases', 'inventories', 'suppliers', 'bills'];
       }
     }
   }

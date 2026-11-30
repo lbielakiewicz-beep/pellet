@@ -74,9 +74,17 @@ export function partialFills(fills, rows = st.rows) {
   return { bags: list.reduce((s, f) => s + (f.bags || 0), 0), list };
 }
 
-/** Pojemność zasobnika w workach: z ustawień albo wyliczona z dosypań do pełna wpisanych ręcznie. */
+/** Do zasobnika wchodzi najwyżej tyle worków – górna granica pojemności i wyliczeń. */
+export const HOPPER_MAX_BAGS = 5;
+
+/** Pojemność zasobnika w workach: z ustawień, wyliczona z dosypań do pełna (nie więcej niż HOPPER_MAX_BAGS) albo HOPPER_MAX_BAGS. */
 export function hopperBags(settings, fills, rows = st.rows) {
-  if (settings.hopperBags > 0) return { bags: settings.hopperBags, estimated: false };
+  if (settings.hopperBags > 0) return { bags: Math.min(HOPPER_MAX_BAGS, settings.hopperBags), estimated: false };
+  const est = estimateHopperBags(fills, rows);
+  return est == null ? { bags: HOPPER_MAX_BAGS, estimated: false } : { bags: Math.min(HOPPER_MAX_BAGS, est), estimated: est < HOPPER_MAX_BAGS };
+}
+
+function estimateHopperBags(fills, rows) {
   const jumps = levelJumps(rows);
   const ratios = jumps
     .map((j, i) => {
@@ -87,7 +95,7 @@ export function hopperBags(settings, fills, rows = st.rows) {
     })
     .filter(x => x > 0).sort((a, b) => a - b);
   if (!ratios.length) return null;
-  return { bags: Math.round(ratios[Math.floor(ratios.length / 2)] * 10) / 10, estimated: true };
+  return Math.round(ratios[Math.floor(ratios.length / 2)] * 10) / 10;
 }
 
 /** Ostatnie ręczne dosypanie (do 24 h), po którym poziom w piecu nie wzrósł – częściowe albo niezaznaczone na panelu. */

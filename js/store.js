@@ -15,10 +15,11 @@ export const DEFAULT_SETTINGS = {
   lastBackup: null,
   hopperBags: null,        // pojemność zasobnika pieca w workach (puste = wylicz z dosypań)
   dismissedRefills: [],    // odrzucone dosypania wykryte przez piec (czasy)
+  billKinds: null,         // rodzaje stałych opłat (puste = domyślne: prąd, woda, telefony, śmieci)
 };
 
 export function emptyData() {
-  return { version: 1, settings: { ...DEFAULT_SETTINGS }, purchases: [], fills: [], inventories: [], suppliers: [] };
+  return { version: 1, settings: { ...DEFAULT_SETTINGS }, purchases: [], fills: [], inventories: [], suppliers: [], bills: [] };
 }
 
 export function uid() {
@@ -42,7 +43,7 @@ export function save(data) {
 
 export function normalize(d) {
   if (!d || typeof d !== 'object') throw new Error('Nieprawidłowy plik');
-  for (const k of ['purchases', 'fills', 'inventories', 'suppliers']) {
+  for (const k of ['purchases', 'fills', 'inventories', 'suppliers', 'bills']) {
     if (d[k] != null && !Array.isArray(d[k])) throw new Error(`Pole „${k}” ma zły format`);
   }
   return {
@@ -52,6 +53,7 @@ export function normalize(d) {
     fills: d.fills || [],
     inventories: d.inventories || [],
     suppliers: d.suppliers || [],
+    bills: d.bills || [],
   };
 }
 

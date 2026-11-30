@@ -134,6 +134,26 @@ main {
 .btn.ghost { background: transparent; border-color: var(--border); }
 .btn.danger { background: transparent; color: var(--crit); border-color: var(--crit); }
 .btn.wide { width: 100%; }
+.btn.back { align-self: flex-start; }
+
+/* opłaty */
+.txt-crit { color: var(--crit); font-weight: 600; }
+.txt-warn { color: var(--warn); font-weight: 600; }
+.tiles.three { grid-template-columns: repeat(3, 1fr); }
+.tiles.three .v { font-size: 16px; }
+.due-row, .kind-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.due-row:first-child, .kind-row:first-child { border-top: 0; padding-top: 4px; }
+.due-row .main, .kind-row .main { flex: 1; min-width: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
+span.main { cursor: default; }
+.due-row small, .kind-row small { font-size: 13px; }
+.due-row .amt { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.due-row .btn { min-height: 38px; padding: 6px 12px; }
+.due-sum { padding-top: 10px; border-top: 1px solid var(--border); }
+.kind-row .last { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kind-row .btn.icon { min-height: 36px; min-width: 36px; padding: 4px; font-size: 18px; line-height: 1; }
+.kind-list { margin-bottom: 10px; }
+.row .amt { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+h3.pad { margin-top: 4px; }
 .btn.add1 {
   background: var(--accent); color: var(--accent-ink);
   min-height: 84px; font-size: 20px; font-weight: 700;

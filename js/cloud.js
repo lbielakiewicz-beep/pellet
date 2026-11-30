@@ -9,7 +9,11 @@
 import { firebaseConfig } from './firebase-config.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2';
-export const COLS = ['fills', 'purchases', 'inventories', 'suppliers'];
+export const COLS = ['fills', 'purchases', 'inventories', 'suppliers', 'bills'];
+// kolekcje, do których reguły Firestore nie dają dostępu (np. nowe, a reguł jeszcze nie opublikowano) –
+// pomijamy je, żeby nie blokowały synchronizacji pozostałych
+const denied = new Set();
+const live = () => COLS.filter(c => !denied.has(c));
 const HID_KEY = 'pellet-cloud-hid';
 const BACKUP_KEY = 'pellet-data-before-cloud';
 const SYNC_KEY = 'pellet-last-sync';
@@ -140,7 +144,7 @@ export async function signOut() {
 
 function disconnect() {
   unsubs.forEach(u => u());
-  unsubs = []; hid = null; remote = {}; remoteSettings = null; pending = {}; fromCache = {};
+  unsubs = []; hid = null; remote = {}; remoteSettings = null; pending = {}; fromCache = {}; denied.clear();
 }
 
 async function findHousehold(email) {
@@ -207,22 +211,28 @@ function subscribe() {
       fromCache[col] = snap.metadata.fromCache;
       const anyPending = Object.values(pending).some(Boolean);
       // wszystko potwierdzone przez serwer → zapamiętaj czas synchronizacji
-      if (!anyPending && COLS.every(c => fromCache[c] === false)) {
+      if (!anyPending && live().every(c => fromCache[c] === false)) {
         state.lastSync = Date.now();
         try { localStorage.setItem(SYNC_KEY, String(state.lastSync)); } catch { /* trudno */ }
       }
       set({ pending: anyPending });
       hooks.onRemote({ [col]: arr });
-      if (first && dirty && COLS.every(c => remote[c])) { dirty = false; push(hooks.getData()); }
-    }, fail));
+      if (first && dirty && live().every(c => remote[c])) { dirty = false; push(hooks.getData()); }
+    }, e => {
+      if (e?.code !== 'permission-denied' || col === 'fills') return fail(e);
+      denied.add(col);
+      delete remote[col]; delete pending[col]; delete fromCache[col];
+      console.warn(`Chmura: brak dostępu do „${col}” – zaktualizuj reguły Firestore (firestore.rules).`);
+      set({ error: 'Część danych (opłaty) nie synchronizuje się – trzeba zaktualizować reguły Firestore (plik firestore.rules).' });
+      if (dirty && live().every(c => remote[c])) { dirty = false; push(hooks.getData()); }
+    }));
   }
 }
 
 async function uploadAll(d) {
   const { writeBatch, doc } = fb;
-  const ops = [];
-  for (const col of COLS) for (const r of d[col] || []) ops.push(b => b.set(doc(db, 'households', hid, col, r.id), r));
-  await commit(ops, writeBatch);
+  // każda kolekcja osobno – odmowa dostępu do jednej nie odrzuca zapisu pozostałych
+  await Promise.all(COLS.map(col => commit((d[col] || []).map(r => b => b.set(doc(db, 'households', hid, col, r.id), r)), writeBatch)));
 }
 
 function commit(ops, writeBatch) {
@@ -238,12 +248,12 @@ function commit(ops, writeBatch) {
 /** Wysyła do chmury różnice między danymi w aplikacji a ostatnim stanem chmury. */
 export function push(d) {
   if (!signedIn()) return;
-  if (!COLS.every(c => remote[c])) { dirty = true; return; }
+  if (!live().every(c => remote[c])) { dirty = true; return; }
   const { writeBatch, doc } = fb;
   const ops = [];
-  for (const col of COLS) {
+  for (const col of live()) {
     const known = remote[col], seen = new Set();
-    for (const r of d[col]) {
+    for (const r of d[col] || []) {
       if (!r.id) continue;
       seen.add(r.id);
       const s = stable(r);

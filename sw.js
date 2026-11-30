@@ -1,6 +1,6 @@
 // Service worker: aplikacja działa bez internetu.
 // Po każdej zmianie plików aplikacji zwiększ numer wersji.
-const VERSION = 'pellet-v22';
+const VERSION = 'pellet-v24';
 const SDK_CACHE = 'firebase-sdk'; // nie kasujemy przy aktualizacji aplikacji
 const ASSETS = [
   './',
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/weather.js',
   './js/cloud.js',
   './js/piec.js',
+  './js/bills.js',
   './js/firebase-config.js',
   './icons/icon.svg',
   './icons/icon-192.png',

@@ -1,4 +1,4 @@
-# Pellet – zużycie i zapas pelletu
+# Mój dom – zużycie i zapas pelletu
 
 Aplikacja na telefon (PWA) do zapisywania dosypanych worków, zakupów i dostawców.
 Prognozuje, na ile wystarczy pelletu i kiedy zamówić kolejną dostawę.
@@ -21,6 +21,16 @@ Prognozuje, na ile wystarczy pelletu i kiedy zamówić kolejną dostawę.
    „Zamów do” = wersja ostrożna − czas dostawy − zapas bezpieczeństwa.
 
 Model pogodowy włącza się po ok. 2 tygodniach wpisów (min. 4 okresy między dosypaniami).
+
+## Opłaty
+
+Zakładka **Opłaty**: faktury za media, stałe opłaty i inne wydatki.
+
+- **Stałe opłaty** (domyślnie: prąd co miesiąc, woda i ścieki co 2 miesiące, telefony i internet co miesiąc – z fakturą; śmieci co miesiąc – stała kwota bez faktury). Rodzaje, częstotliwość i kwoty zmienisz przyciskiem ⋯.
+- Opłata **z fakturą**: wpisujesz fakturę (kwota, termin). Gdy następna spóźnia się o ponad 10 dni względem poprzedniej, aplikacja przypomina.
+- Opłata **bez faktury** (stała kwota): aplikacja sama pokazuje ją do zapłaty w każdym okresie (od miesiąca ustawienia kwoty) – wystarczy „Zapłacone”.
+- **Inny wydatek**: dowolna nazwa i kwota.
+- Dzwonek i pulpit przypominają o terminach (3 dni przed i po terminie).
 
 ## Uruchomienie na telefonie
 
@@ -48,6 +58,7 @@ Lokalnie na komputerze: `python -m http.server 8000` w folderze projektu → htt
 | [index.html](index.html), [styles.css](styles.css) | szkielet i wygląd (tryb jasny/ciemny) |
 | [js/app.js](js/app.js) | ekrany, formularze, wykresy |
 | [js/forecast.js](js/forecast.js) | stan magazynu, model zużycia, prognoza |
+| [js/bills.js](js/bills.js) | opłaty: stałe opłaty, terminy, brakujące faktury |
 | [js/weather.js](js/weather.js) | pogoda z Open-Meteo z buforem |
 | [js/store.js](js/store.js) | zapis danych, kopia zapasowa |
 | [sw.js](sw.js), [manifest.webmanifest](manifest.webmanifest) | działanie offline i instalacja |
