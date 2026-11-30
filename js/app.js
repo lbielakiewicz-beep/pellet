@@ -378,8 +378,8 @@ function billKindForm(existing) {
       { name: 'name', label: 'Nazwa', value: e.name || '', required: true, autofocus: !existing, placeholder: 'np. gaz, ubezpieczenie domu' },
       { name: 'every', label: 'Jak często', type: 'select', value: e.every || 1, half: true, options: [1, 2, 3, 6, 12].map(n => ({ value: n, label: B.everyLabel(n) })) },
       { name: 'invoice', label: 'Faktura', type: 'select', value: e.invoice ? '1' : '0', half: true, options: [{ value: '1', label: 'przychodzi faktura' }, { value: '0', label: 'bez faktury' }] },
-      { name: 'amount', label: 'Stała kwota (zł)', type: 'number', value: e.amount ?? '', half: true, hint: 'dla opłat bez faktury' },
-      { name: 'dueDay', label: 'Płatne do (dzień miesiąca)', type: 'number', value: e.dueDay ?? '', half: true, hint: 'dla opłat bez faktury' },
+      { name: 'amount', label: 'Stała kwota (zł)', type: 'number', value: e.amount ?? '', half: true },
+      { name: 'dueDay', label: 'Płatne do (dzień miesiąca)', type: 'number', value: e.dueDay ?? '', half: true },
     ],
     onSubmit: v => {
       const name = v.name.trim();
@@ -390,7 +390,8 @@ function billKindForm(existing) {
       const dueDay = v.dueDay === '' ? null : Math.round(num(v.dueDay));
       if (dueDay != null && !(dueDay >= 1 && dueDay <= 31)) return 'Dzień miesiąca: od 1 do 31.';
       if (!invoice && !amount) return 'Opłata bez faktury potrzebuje stałej kwoty.';
-      const rec = { name, every: Number(v.every), invoice, amount: amount == null ? null : round2(amount), dueDay };
+      // kwota i termin z faktury – przy opłacie z fakturą nie zapamiętujemy stałych
+      const rec = invoice ? { name, every: Number(v.every), invoice, amount: null, dueDay: null } : { name, every: Number(v.every), invoice, amount: round2(amount), dueDay };
       // od kiedy naliczać opłatę bez faktury: od bieżącego miesiąca (wcześniejsze płaciło się poza aplikacją)
       rec.since = !invoice ? e.since || B.ym(F.ymd(Date.now())) : null;
       const ks = B.kinds(data.settings);
@@ -403,6 +404,11 @@ function billKindForm(existing) {
       toast('Usunięto rodzaj opłaty – wpisane rachunki zostały');
     } : null,
   });
+  // stała kwota i dzień płatności tylko dla opłat bez faktury
+  const sel = $('#f_invoice');
+  const sync = () => ['amount', 'dueDay'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = sel.value === '1'; });
+  sel.addEventListener('change', sync);
+  sync();
 }
 
 function payBill(b) {
