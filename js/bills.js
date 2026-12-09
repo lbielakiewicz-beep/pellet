@@ -3,6 +3,8 @@
 // Rodzaj opłaty (settings.billKinds):
 //   { id, name, every (co ile miesięcy), invoice (przychodzi faktura?),
 //     amount (stała kwota – dla opłat bez faktury), dueDay (dzień miesiąca, do którego płacimy),
+//     variable (bez faktury, ale kwota co miesiąc inna – wpisywana przy płaceniu),
+//     schoolYear (tylko w roku szkolnym: wrzesień–czerwiec, bez lipca i sierpnia),
 //     since ('RRRR-MM' – od kiedy naliczać opłatę bez faktury) }
 // Wpis (kolekcja bills):
 //   { id, kind (id rodzaju albo null = inny wydatek), name, date ('RRRR-MM-DD' faktury / wydatku),
@@ -37,22 +39,28 @@ function dueIn(month, day) {
   return ymd(new Date(y, m - 1, Math.min(day || 1, new Date(y, m, 0).getDate())));
 }
 
-/** Okresy stałej opłaty bez faktury (od `since` co `every` miesięcy) do bieżącego miesiąca włącznie. */
+/** Miesiące wakacji (lipiec, sierpień) – poza rokiem szkolnym. */
+const isSummer = p => ['07', '08'].includes(p.slice(5, 7));
+
+/** Okresy opłaty bez faktury (od `since` co `every` miesięcy) do bieżącego miesiąca włącznie. */
 function periods(k, today) {
-  if (!k.since || !(k.amount > 0)) return [];
+  if (!k.since || !(k.amount > 0 || k.variable)) return [];
   const out = [], cur = ym(today), step = Math.max(1, k.every || 1);
-  for (let i = 0, p = k.since; monthDiff(p, cur) >= 0 && i < 600; i++, p = ym(addMonths(`${p}-01`, step))) out.push(p);
+  for (let i = 0, p = k.since; monthDiff(p, cur) >= 0 && i < 600; i++, p = ym(addMonths(`${p}-01`, step))) {
+    if (!(k.schoolYear && isSummer(p))) out.push(p);
+  }
   return out;
 }
 
-/** Stałe opłaty bez faktury, których jeszcze nie zapłacono (ostatnie 2 okresy) – „wirtualne” rachunki. */
+/** Opłaty bez faktury, których jeszcze nie zapłacono (ostatnie 2 okresy) – „wirtualne” rachunki.
+ *  Przy opłacie o zmiennej kwocie amount = null (kwotę wpisuje się przy płaceniu). */
 export function fixedDue(settings, bills, today = ymd(Date.now())) {
   const out = [];
   for (const k of kinds(settings)) {
     if (k.invoice) continue;
     for (const p of periods(k, today).slice(-2)) {
       if (bills.some(b => b.kind === k.id && (b.period === p || (!b.period && ym(b.date) === p)))) continue;
-      out.push({ virtual: true, kind: k.id, name: k.name, amount: k.amount, period: p, due: dueIn(p, k.dueDay), date: `${p}-01`, paid: null });
+      out.push({ virtual: true, kind: k.id, name: k.name, amount: k.variable ? null : k.amount, period: p, due: dueIn(p, k.dueDay), date: `${p}-01`, paid: null });
     }
   }
   return out;

@@ -342,13 +342,13 @@ function billForm(existing, pre = {}) {
   const today = F.ymd(Date.now());
   const isOther = !kindVal;
   openForm({
-    title: existing ? 'Edytuj wydatek' : isOther ? 'Inny wydatek' : k?.invoice ? `Faktura: ${k.name}` : `Opłata: ${k?.name || ''}`,
+    title: existing ? 'Edytuj wydatek' : isOther ? 'Inny wydatek' : k?.invoice ? `Faktura: ${k.name}` : `Opłata: ${k?.name || ''}${pre.period ? ` za ${monthName(pre.period).toLowerCase()}` : ''}`,
     fields: [
       { name: 'kind', label: 'Rodzaj', type: 'select', value: kindVal, options: opts },
       { name: 'name', label: isOther ? 'Na co' : 'Opis (opcjonalnie)', value: existing && e.name !== findKind(e.kind)?.name ? e.name : '', placeholder: isOther ? 'np. ubezpieczenie domu, kominiarz' : k?.name || '', autofocus: isOther && !existing },
       { name: 'amount', label: 'Kwota (zł)', type: 'number', value: e.amount ?? pre.amount ?? '', required: true, half: true, autofocus: !isOther && !existing },
       { name: 'date', label: isOther || !k?.invoice ? 'Data' : 'Data faktury', type: 'date', value: e.date || today, required: true, half: true },
-      { name: 'due', label: 'Termin płatności', type: 'date', value: e.due || '', half: true, hint: 'puste = bez terminu' },
+      { name: 'due', label: 'Termin płatności', type: 'date', value: e.due || pre.due || '', half: true, hint: 'puste = bez terminu' },
       { name: 'paid', label: 'Zapłacono dnia', type: 'date', value: existing ? e.paid || '' : pre.paid ?? (isOther || !k?.invoice ? today : ''), half: true, hint: 'puste = do zapłaty' },
       { name: 'note', label: 'Notatka', type: 'textarea', value: e.note || '', placeholder: 'np. nr faktury, okres rozliczeniowy' },
     ],
@@ -361,7 +361,7 @@ function billForm(existing, pre = {}) {
       if (!name) return 'Napisz, na co był wydatek.';
       const rec = { kind: v.kind || null, name, amount: round2(amount), date: v.date, due: v.due || null, paid: v.paid || null, note: v.note.trim() };
       if (existing) Object.assign(existing, rec);
-      else data.bills.push({ id: S.uid(), period: null, ...rec });
+      else data.bills.push({ id: S.uid(), period: pre.period && v.kind === pre.kind ? pre.period : null, ...rec });
       persist();
       if (!existing) toast(`Dodano: ${name} ${money(amount, 2)}`);
     },
@@ -371,27 +371,31 @@ function billForm(existing, pre = {}) {
 
 function billKindForm(existing) {
   const e = existing || { every: 1, invoice: true };
+  const mode = e.invoice ? 'invoice' : e.variable ? 'variable' : 'fixed';
   openForm({
     title: existing ? `Stała opłata: ${e.name}` : 'Nowa stała opłata',
     intro: '<p class="muted small" id="kindHint"></p>',
     fields: [
       { name: 'name', label: 'Nazwa', value: e.name || '', required: true, autofocus: !existing, placeholder: 'np. gaz, ubezpieczenie domu' },
       { name: 'every', label: 'Jak często', type: 'select', value: e.every || 1, half: true, options: [1, 2, 3, 6, 12].map(n => ({ value: n, label: B.everyLabel(n) })) },
-      { name: 'invoice', label: 'Faktura', type: 'select', value: e.invoice ? '1' : '0', half: true, options: [{ value: '1', label: 'przychodzi faktura' }, { value: '0', label: 'bez faktury' }] },
+      { name: 'mode', label: 'Kwota', type: 'select', value: mode, half: true, options: [{ value: 'invoice', label: 'z faktury' }, { value: 'fixed', label: 'stała, bez faktury' }, { value: 'variable', label: 'zmienna, bez faktury' }] },
       { name: 'amount', label: 'Stała kwota (zł)', type: 'number', value: e.amount ?? '', half: true },
       { name: 'dueDay', label: 'Płatne do (dzień miesiąca)', type: 'number', value: e.dueDay ?? '', half: true },
+      { name: 'schoolYear', label: 'Kiedy', type: 'select', value: e.schoolYear ? '1' : '0', half: true, options: [{ value: '0', label: 'cały rok' }, { value: '1', label: 'rok szkolny (wrz–cze)' }] },
     ],
     onSubmit: v => {
       const name = v.name.trim();
       if (!name) return 'Podaj nazwę.';
-      const invoice = v.invoice === '1';
-      const amount = v.amount === '' ? null : num(v.amount);
+      const invoice = v.mode === 'invoice', variable = v.mode === 'variable';
+      const amount = v.amount === '' || variable ? null : num(v.amount);
       if (amount != null && !(amount > 0)) return 'Kwota ma zły format.';
       const dueDay = v.dueDay === '' ? null : Math.round(num(v.dueDay));
       if (dueDay != null && !(dueDay >= 1 && dueDay <= 31)) return 'Dzień miesiąca: od 1 do 31.';
-      if (!invoice && !amount) return 'Opłata bez faktury potrzebuje stałej kwoty.';
+      if (v.mode === 'fixed' && !amount) return 'Opłata ze stałą kwotą potrzebuje kwoty.';
       // kwota i termin z faktury – przy opłacie z fakturą nie zapamiętujemy stałych
-      const rec = invoice ? { name, every: Number(v.every), invoice, amount: null, dueDay: null } : { name, every: Number(v.every), invoice, amount: round2(amount), dueDay };
+      const rec = invoice
+        ? { name, every: Number(v.every), invoice, variable: false, amount: null, dueDay: null, schoolYear: false }
+        : { name, every: Number(v.every), invoice, variable, amount: variable ? null : round2(amount), dueDay, schoolYear: v.schoolYear === '1' };
       // od kiedy naliczać opłatę bez faktury: od bieżącego miesiąca (wcześniejsze płaciło się poza aplikacją)
       rec.since = !invoice ? e.since || B.ym(F.ymd(Date.now())) : null;
       const ks = B.kinds(data.settings);
@@ -404,14 +408,17 @@ function billKindForm(existing) {
       toast('Usunięto rodzaj opłaty – wpisane rachunki zostały');
     } : null,
   });
-  // stała kwota i dzień płatności tylko dla opłat bez faktury
-  const sel = $('#f_invoice');
+  // kwota, dzień płatności i rok szkolny tylko dla opłat bez faktury
+  const sel = $('#f_mode');
   const sync = () => {
-    const inv = sel.value === '1';
-    ['amount', 'dueDay'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = inv; });
-    $('#kindHint').innerHTML = inv
-      ? 'Kwota co okres jest inna, więc <b>wpisujesz ją przy każdej fakturze</b>: w Opłatach stuknij nazwę opłaty albo „+ Faktura / rachunek”. Aplikacja przypomni, gdy w danym miesiącu faktura nie zostanie wpisana.'
-      : 'Stała kwota co okres – aplikacja sama pokaże opłatę do zapłaty w każdym okresie, wystarczy nacisnąć „Zapłacone”.';
+    const m = sel.value;
+    $('#f_amount').closest('.field').hidden = m !== 'fixed';
+    ['dueDay', 'schoolYear'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = m === 'invoice'; });
+    $('#kindHint').innerHTML = {
+      invoice: 'Kwota co okres jest inna, więc <b>wpisujesz ją przy każdej fakturze</b>: w Opłatach stuknij nazwę opłaty albo „+ Faktura / rachunek”. Aplikacja przypomni, gdy w danym miesiącu faktura nie zostanie wpisana.',
+      fixed: 'Stała kwota co okres – aplikacja sama pokaże opłatę do zapłaty w każdym okresie, wystarczy nacisnąć „Zapłacone”.',
+      variable: 'Bez faktury, ale kwota co miesiąc inna (np. szkoła, przedszkole). Aplikacja pokaże opłatę do zapłaty z terminem – przy płaceniu naciśnij „Wpisz kwotę”. Przy „rok szkolny” lipiec i sierpień są pomijane.',
+    }[m];
   };
   sel.addEventListener('change', sync);
   sync();
@@ -714,7 +721,7 @@ function notifications() {
   for (const b of B.toPay(data.settings, data.bills)) {
     const left = B.daysLeft(b.due);
     if (left == null || left > 3) continue;
-    out.push({ id: `bill:${b.id || `${b.kind}:${b.period}`}:${b.due}:${left < 0 ? 'late' : 'soon'}`, level: left < 0 ? 'crit' : 'warn', html: `<b>${esc(b.name)}</b> – ${money(b.amount, 2)}, ${left < 0 ? `po terminie (${fmtShort(F.parseYmd(b.due))})` : left === 0 ? 'termin dziś' : `termin ${fmtDate(F.parseYmd(b.due))}`}. <a href="#oplaty">Opłaty</a>` });
+    out.push({ id: `bill:${b.id || `${b.kind}:${b.period}`}:${b.due}:${left < 0 ? 'late' : 'soon'}`, level: left < 0 ? 'crit' : 'warn', html: `<b>${esc(b.name)}</b> – ${b.amount != null ? money(b.amount, 2) : 'wpisz kwotę'}, ${left < 0 ? `po terminie (${fmtShort(F.parseYmd(b.due))})` : left === 0 ? 'termin dziś' : `termin ${fmtDate(F.parseYmd(b.due))}`}. <a href="#oplaty">Opłaty</a>` });
   }
   for (const x of B.missingInvoices(data.settings, data.bills)) {
     out.push({ id: `miss:${x.kind.id}:${x.next}:${x.late ? 'late' : 'due'}`, level: x.late ? 'warn' : 'info', html: `${missText(x)} <a href="#oplaty">Opłaty</a>` });
@@ -978,8 +985,8 @@ function billDueRow(b) {
   const main = `<b>${esc(b.name)}</b><small class="${cls}">${txt}</small>${what ? `<small class="muted">${what}</small>` : ''}`;
   return `<div class="due-row">
     ${b.virtual ? `<span class="main">${main}</span>` : `<button class="main" data-edit-bill="${b.id}">${main}</button>`}
-    <span class="amt">${money(b.amount, 2)}</span>
-    <button class="btn secondary" data-act="billPay" ${b.virtual ? `data-kind="${esc(b.kind)}" data-period="${b.period}"` : `data-id="${b.id}"`}>Zapłacone</button>
+    <span class="amt">${b.amount != null ? money(b.amount, 2) : '<span class="muted">—</span>'}</span>
+    <button class="btn secondary" data-act="billPay" ${b.virtual ? `data-kind="${esc(b.kind)}" data-period="${b.period}"` : `data-id="${b.id}"`}>${b.amount != null ? 'Zapłacone' : 'Wpisz kwotę'}</button>
   </div>`;
 }
 
@@ -996,7 +1003,7 @@ function billsBanner() {
   const soon = B.toPay(data.settings, data.bills).filter(b => b.due && B.daysLeft(b.due) <= 7);
   if (!soon.length) return '';
   const late = soon.some(b => B.daysLeft(b.due) < 0);
-  const sum = soon.reduce((s, b) => s + b.amount, 0);
+  const sum = soon.reduce((s, b) => s + (b.amount || 0), 0);
   return `<a class="status ${late ? 'crit' : 'warn'}" href="#oplaty">${ICON[late ? 'crit' : 'warn']}<span>Do zapłaty: <b>${soon.map(b => esc(b.name)).join(', ')}</b> – ${money(sum, 2)}<br><small>${late ? 'jest rachunek po terminie' : `najbliższy termin ${fmtDate(F.parseYmd(soon[0].due))}`}</small></span></a>`;
 }
 
@@ -1005,7 +1012,7 @@ function viewBills() {
   const ks = B.kinds(data.settings);
   const pay = B.toPay(data.settings, data.bills, today);
   const missing = B.missingInvoices(data.settings, data.bills, today);
-  const sum = pay.reduce((s, b) => s + b.amount, 0);
+  const sum = pay.reduce((s, b) => s + (b.amount || 0), 0);
 
   const toPayHtml = pay.length
     ? `<section class="card"><h3>Do zapłaty</h3><div class="due-list">${pay.map(billDueRow).join('')}</div>
@@ -1017,8 +1024,9 @@ function viewBills() {
 
   const kindsHtml = ks.map(k => {
     const info = B.kindInfo(k, data.bills, today);
-    const needAmount = !k.invoice && !(k.amount > 0);
-    const sub = [B.everyLabel(k.every || 1), k.invoice ? 'faktura' : k.amount > 0 ? `${money(k.amount, 2)}${k.dueDay ? `, do ${k.dueDay}. dnia` : ''}` : '<span class="txt-warn">ustaw kwotę</span>'];
+    const needAmount = !k.invoice && !k.variable && !(k.amount > 0);
+    const until = k.dueDay ? `, do ${k.dueDay}. dnia` : '';
+    const sub = [k.schoolYear ? 'w roku szkolnym' : B.everyLabel(k.every || 1), k.invoice ? 'faktura' : k.variable ? `kwota zmienna${until}` : k.amount > 0 ? `${money(k.amount, 2)}${until}` : '<span class="txt-warn">ustaw kwotę</span>'];
     const right = info.last ? `<b>${money(info.last.amount, 2)}</b><small class="muted">${fmtShort(F.parseYmd(info.last.date))}</small>` : '<small class="muted">brak wpisów</small>';
     const more = [info.monthly != null && k.every > 1 ? `śr. ${money(info.monthly)}/mies.` : '', info.next && !info.missing ? `następna ok. ${fmtShort(F.parseYmd(info.next))}` : ''].filter(Boolean).join(' · ');
     return `<div class="kind-row">
@@ -1190,22 +1198,22 @@ function viewStatsPiec() {
   if (weather?.history) for (const [d, t] of Object.entries(weather.history)) if (F.parseYmd(d).getTime() >= ss && (coldest == null || t < coldest.t)) coldest = { d, t };
   const curCost = cost(cur);
   const tiles = [
-    [`Sezon ${F.seasonLabel(now)}`, `${nf(curKg / 1000, 2)} t`, bags(curKg)],
+    [`Sezon ${F.seasonLabel(now)}`, bags(curKg), 'spalono od początku sezonu'],
     ['Koszt sezonu', curCost != null ? money(curCost) : '—', curCost != null && curKg ? `${money((curCost / curKg) * 1000)}/t średnio` : 'dodaj zakup z ceną'],
-    ['Średnio na dobę', `${nf(curKg / days, 1)} kg`, curCost != null ? `${money(curCost / days, 2)} dziennie` : ''],
-    ['Vs ubiegły sezon', diff == null ? '—' : `${diff > 0 ? '+' : ''}${nf(diff)}%`, diff == null ? 'brak danych sprzed roku' : `do tej samej daty: ${nf(prevKg / 1000, 2)} t`],
+    ['Średnio na dobę', bags(curKg / days), curCost != null ? `${money(curCost / days, 2)} dziennie` : ''],
+    ['Vs ubiegły sezon', diff == null ? '—' : `${diff > 0 ? '+' : ''}${nf(diff)}%`, diff == null ? 'brak danych sprzed roku' : `do tej samej daty: ${bags(prevKg)}`],
   ];
   if (coldest) tiles.push(['Najzimniejszy dzień', `${nf(coldest.t, 1)} °C`, `${fmtDate(F.parseYmd(coldest.d).getTime())}, średnia doby`]);
-  if (c.model.type === 'weather') tiles.push(['Przy −10 °C', `${nf(F.rateAt(c.model, -10, s.baseTemp), 1)} kg/dobę`, bags(F.rateAt(c.model, -10, s.baseTemp)) + ' dziennie']);
+  if (c.model.type === 'weather') tiles.push(['Przy −10 °C', bags(F.rateAt(c.model, -10, s.baseTemp)), 'na dobę']);
 
   // pogoda
   let modelInfo;
   if (c.model.type === 'weather') {
-    const rows = [10, 5, 0, -5, -10, -15].map(t => `<tr><td>${t} °C</td><td>${nf(F.rateAt(c.model, t, s.baseTemp), 1)} kg</td><td>${bags(F.rateAt(c.model, t, s.baseTemp))}</td></tr>`).join('');
+    const rows = [10, 5, 0, -5, -10, -15].map(t => `<tr><td>${t} °C</td><td>${bags(F.rateAt(c.model, t, s.baseTemp))}</td></tr>`).join('');
     modelInfo = `<p class="small">Dobowe zużycie przy średniej temperaturze dnia (wyliczone z ${c.model.n} okresów między dosypaniami):</p>
-      <table class="tbl"><thead><tr><th>Temp.</th><th>kg/dobę</th><th>worki</th></tr></thead><tbody>${rows}</tbody></table>`;
+      <table class="tbl"><thead><tr><th>Temp.</th><th>Worki na dobę</th></tr></thead><tbody>${rows}</tbody></table>`;
   } else if (c.model.type === 'average') {
-    modelInfo = `<p class="small">Średnie zużycie: <b>${nf(c.model.avg, 1)} kg/dobę</b>. ${s.lat == null ? 'Ustaw lokalizację w zakładce Więcej, żeby uwzględniać pogodę.' : 'Model pogodowy potrzebuje min. ~2 tygodni wpisów przy różnej pogodzie.'}</p>`;
+    modelInfo = `<p class="small">Średnie zużycie: <b>${bags(c.model.avg)} na dobę</b>. ${s.lat == null ? 'Ustaw lokalizację w zakładce Więcej, żeby uwzględniać pogodę.' : 'Model pogodowy potrzebuje min. ~2 tygodni wpisów przy różnej pogodzie.'}</p>`;
   } else modelInfo = '<p class="small muted">Za mało danych.</p>';
 
   const eff = efficiencyByMonth();
@@ -1217,11 +1225,11 @@ function viewStatsPiec() {
   return `${P.piecConfigured() && C.signedIn() ? coCard() : ''}
     <section class="tiles">${tiles.map(([l, v, sub]) => `<div class="tile"><span class="label">${l}</span><span class="v">${v}</span>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`).join('')}</section>
     <section class="card">
-      <h3>Zużycie tygodniowe (kg)</h3>
+      <h3>Zużycie tygodniowe (worki)</h3>
       <div class="chart" id="weekChart"></div>
     </section>
     <section class="card">
-      <h3>Zużycie miesięczne (kg)</h3>
+      <h3>Zużycie miesięczne (worki)</h3>
       <div class="chart" id="monthChart"></div>
     </section>
     ${price ? `<section class="card"><h3>Wydatki na opał (zł / miesiąc)</h3><div class="chart" id="costChart"></div>
@@ -1229,15 +1237,15 @@ function viewStatsPiec() {
     ${burner.length ? `<section class="card"><h3>Piec: uruchomienia na dobę</h3><div class="chart" id="burnerChart"></div>
       <p class="muted small">${bs?.perDay != null ? `Średnio <b>${nf(bs.perDay, 1)}</b> uruchomień na dobę` : 'Zbieram dane'}${bs?.avgCycleMin != null ? `, cykl pracy ok. <b>${bs.avgCycleMin >= 90 ? `${nf(bs.avgCycleMin / 60, 1)} h` : `${Math.round(bs.avgCycleMin)} min`}</b>` : ''}. Częste krótkie cykle (dużo uruchomień) zużywają zapalarkę i pogarszają spalanie – warto wtedy obniżyć moc albo poszerzyć histerezę.</p></section>` : ''}
     ${P.piecConfigured() && C.signedIn() ? tempCard() : ''}
-    ${eff.length >= 2 ? `<section class="card"><h3>Efektywność (kg na stopniodzień)</h3><div class="chart" id="effChart"></div>
+    ${eff.length >= 2 ? `<section class="card"><h3>Efektywność (worki na 10 stopniodni)</h3><div class="chart" id="effChart"></div>
       <p class="muted small">Zużycie podzielone przez „ilość zimna” (stopniodni poniżej ${nf(s.baseTemp)} °C), więc niezależne od pogody. Niższy słupek = mniej pelletu przy tej samej pogodzie, np. po regulacji pieca czy uszczelnieniu domu.</p></section>` : ''}
     <section class="card">
       <h3>Jak zużycie zależy od pogody</h3>
       ${modelInfo}
     </section>
     ${seasons.length ? `<section class="card"><h3>Sezony grzewcze</h3>
-      <table class="tbl"><thead><tr><th>Sezon</th><th>Spalono</th><th>Kupiono</th><th>Wydano</th></tr></thead><tbody>
-      ${seasons.map(([k, r]) => `<tr><td>${k}</td><td>${nf(r.burned / 1000, 2)} t</td><td>${nf(r.bought / 1000, 2)} t</td><td>${money(r.cost)}</td></tr>`).join('')}
+      <table class="tbl"><thead><tr><th>Sezon</th><th>Spalono (worki)</th><th>Kupiono (worki)</th><th>Wydano</th></tr></thead><tbody>
+      ${seasons.map(([k, r]) => `<tr><td>${k}</td><td>${nf(r.burned / data.settings.bagKg)}</td><td>${nf(r.bought / data.settings.bagKg)}</td><td>${money(r.cost)}</td></tr>`).join('')}
       </tbody></table></section>` : ''}
     ${buys.length ? `<section class="card"><h3>Ceny zakupów</h3>
       <table class="tbl"><thead><tr><th>Data</th><th>zł/t</th><th>Dostawca</th></tr></thead><tbody>
@@ -1465,15 +1473,15 @@ function drawCharts() {
     if (ser.length > 2) drawStockChart(sc, ser, c.orderBy);
   }
   const mc = $('#monthChart');
-  if (mc) drawBarChart(mc, monthlyConsumption(), v => `${nf(v)} kg · ${bags(v)}`);
+  if (mc) drawBarChart(mc, monthlyConsumption(f => f.kg / data.settings.bagKg), v => `${nf(v, 1)} ${wordBags(Math.round(v * 10) / 10)}`);
   const wc = $('#weekChart');
-  if (wc) drawBarChart(wc, weeklyConsumption(), v => `${nf(v)} kg · ${bags(v)}`);
+  if (wc) drawBarChart(wc, weeklyConsumption().map(i => ({ ...i, v: i.v / data.settings.bagKg })), v => `${nf(v, 1)} ${wordBags(Math.round(v * 10) / 10)}`);
   const cc = $('#costChart');
   if (cc) { const pr = priceLookup(); drawBarChart(cc, monthlyConsumption(f => f.kg * pr(f.ts)), v => money(v)); }
   const blc = $('#billsChart');
   if (blc) drawBarChart(blc, B.monthlyTotals(data.bills), v => money(v, 2));
   const ec = $('#effChart');
-  if (ec) drawBarChart(ec, efficiencyByMonth(), v => `${nf(v, 2)} kg na stopniodzień`);
+  if (ec) drawBarChart(ec, efficiencyByMonth().map(i => ({ ...i, v: i.v * 10 / data.settings.bagKg })), v => `${nf(v, 2)} worka na 10 stopniodni`);
   const tc = $('#tempChart');
   if (tc) drawTempChart(tc);
   const coc = $('#coChart');
@@ -1534,6 +1542,7 @@ document.addEventListener('click', async e => {
     case 'billKindNew': return billKindForm();
     case 'billPay': {
       const b = d.id ? data.bills.find(x => x.id === d.id) : B.fixedDue(data.settings, data.bills).find(x => x.kind === d.kind && x.period === d.period);
+      if (b?.virtual && b.amount == null) return billForm(null, { kind: b.kind, period: b.period, due: b.due, paid: F.ymd(Date.now()) });
       if (b) payBill(b);
       return;
     }
