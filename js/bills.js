@@ -34,7 +34,7 @@ export function addMonths(ymdStr, n) {
 const monthDiff = (a, b) => { const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number); return (yb - ya) * 12 + (mb - ma); };
 
 /** Termin w danym miesiącu ('RRRR-MM') na dzień dueDay (przycięty do długości miesiąca). */
-function dueIn(month, day) {
+export function dueIn(month, day) {
   const [y, m] = month.split('-').map(Number);
   return ymd(new Date(y, m - 1, Math.min(day || 1, new Date(y, m, 0).getDate())));
 }
@@ -68,7 +68,13 @@ export function fixedDue(settings, bills, today = ymd(Date.now())) {
 
 /** Niezapłacone rachunki (wpisane + stałe opłaty), od najpilniejszego. */
 export function toPay(settings, bills, today = ymd(Date.now())) {
-  return [...bills.filter(b => !b.paid), ...fixedDue(settings, bills, today)]
+  // wpis opłaty bez faktury bez terminu – termin z dnia płatności rodzaju (w miesiącu, za który jest)
+  const withDue = b => {
+    if (b.due) return b;
+    const k = kinds(settings).find(x => x.id === b.kind);
+    return k && !k.invoice && k.dueDay ? { ...b, due: dueIn(b.period || ym(b.date), k.dueDay) } : b;
+  };
+  return [...bills.filter(b => !b.paid).map(withDue), ...fixedDue(settings, bills, today)]
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.name.localeCompare(b.name));
 }
 

@@ -359,9 +359,11 @@ function billForm(existing, pre = {}) {
       const kk = findKind(v.kind);
       const name = v.name.trim() || kk?.name || (v.kind && e.kind === v.kind ? e.name : '');
       if (!name) return 'Napisz, na co był wydatek.';
-      const rec = { kind: v.kind || null, name, amount: round2(amount), date: v.date, due: v.due || null, paid: v.paid || null, note: v.note.trim() };
+      const period = existing ? e.period || null : pre.period && v.kind === pre.kind ? pre.period : null;
+      const autoDue = kk && !kk.invoice && kk.dueDay ? B.dueIn(period || B.ym(v.date), kk.dueDay) : null;
+      const rec = { kind: v.kind || null, name, amount: round2(amount), date: v.date, due: v.due || autoDue, paid: v.paid || null, note: v.note.trim() };
       if (existing) Object.assign(existing, rec);
-      else data.bills.push({ id: S.uid(), period: pre.period && v.kind === pre.kind ? pre.period : null, ...rec });
+      else data.bills.push({ id: S.uid(), period, ...rec });
       persist();
       if (!existing) toast(`Dodano: ${name} ${money(amount, 2)}`);
     },
@@ -1535,6 +1537,9 @@ document.addEventListener('click', async e => {
     case 'supplier': return supplierForm();
     case 'billAdd': {
       const k = d.kind ? findKind(d.kind) : null;
+      // opłata bez faktury: najstarszy niezapłacony miesiąc (z terminem), żeby wpis go „zamknął”
+      const v = k && !k.invoice ? B.fixedDue(data.settings, data.bills).find(x => x.kind === k.id) : null;
+      if (v) return billForm(null, { kind: k.id, period: v.period, due: v.due, amount: v.amount ?? undefined, paid: F.ymd(Date.now()) });
       return billForm(null, k ? { kind: k.id, amount: !k.invoice && k.amount > 0 ? k.amount : undefined } : {});
     }
     case 'billOther': return billForm(null, { kind: '' });
