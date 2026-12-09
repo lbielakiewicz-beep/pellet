@@ -360,7 +360,7 @@ function billForm(existing, pre = {}) {
       const name = v.name.trim() || kk?.name || (v.kind && e.kind === v.kind ? e.name : '');
       if (!name) return 'Napisz, na co był wydatek.';
       const period = existing ? e.period || null : pre.period && v.kind === pre.kind ? pre.period : null;
-      const autoDue = kk && !kk.invoice && kk.dueDay ? B.dueIn(period || B.ym(v.date), kk.dueDay) : null;
+      const autoDue = kk && !kk.invoice && kk.dueDay ? B.periodDue(kk, B.periodOf(kk, { period, date: v.date })) : null;
       const rec = { kind: v.kind || null, name, amount: round2(amount), date: v.date, due: v.due || autoDue, paid: v.paid || null, note: v.note.trim() };
       if (existing) Object.assign(existing, rec);
       else data.bills.push({ id: S.uid(), period, ...rec });
@@ -384,6 +384,7 @@ function billKindForm(existing) {
       { name: 'amount', label: 'Stała kwota (zł)', type: 'number', value: e.amount ?? '', half: true },
       { name: 'dueDay', label: 'Płatne do (dzień miesiąca)', type: 'number', value: e.dueDay ?? '', half: true },
       { name: 'schoolYear', label: 'Kiedy', type: 'select', value: e.schoolYear ? '1' : '0', half: true, options: [{ value: '0', label: 'cały rok' }, { value: '1', label: 'rok szkolny (wrz–cze)' }] },
+      { name: 'arrears', label: 'Płatne za', type: 'select', value: e.arrears ? '1' : '0', half: true, options: [{ value: '0', label: 'bieżący miesiąc' }, { value: '1', label: 'poprzedni miesiąc' }] },
     ],
     onSubmit: v => {
       const name = v.name.trim();
@@ -396,10 +397,11 @@ function billKindForm(existing) {
       if (v.mode === 'fixed' && !amount) return 'Opłata ze stałą kwotą potrzebuje kwoty.';
       // kwota i termin z faktury – przy opłacie z fakturą nie zapamiętujemy stałych
       const rec = invoice
-        ? { name, every: Number(v.every), invoice, variable: false, amount: null, dueDay: null, schoolYear: false }
-        : { name, every: Number(v.every), invoice, variable, amount: variable ? null : round2(amount), dueDay, schoolYear: v.schoolYear === '1' };
+        ? { name, every: Number(v.every), invoice, variable: false, amount: null, dueDay: null, schoolYear: false, arrears: false }
+        : { name, every: Number(v.every), invoice, variable, amount: variable ? null : round2(amount), dueDay, schoolYear: v.schoolYear === '1', arrears: v.arrears === '1' };
       // od kiedy naliczać opłatę bez faktury: od bieżącego miesiąca (wcześniejsze płaciło się poza aplikacją)
-      rec.since = !invoice ? e.since || B.ym(F.ymd(Date.now())) : null;
+      // (płatne z dołu: od poprzedniego miesiąca – za niego płaci się w bieżącym)
+      rec.since = !invoice ? e.since || B.ym(B.addMonths(F.ymd(Date.now()), rec.arrears ? -1 : 0)) : null;
       const ks = B.kinds(data.settings);
       data.settings.billKinds = existing ? ks.map(x => (x.id === existing.id ? { ...x, ...rec } : { ...x })) : [...ks.map(x => ({ ...x })), { id: S.uid(), ...rec }];
       persist();
@@ -415,11 +417,11 @@ function billKindForm(existing) {
   const sync = () => {
     const m = sel.value;
     $('#f_amount').closest('.field').hidden = m !== 'fixed';
-    ['dueDay', 'schoolYear'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = m === 'invoice'; });
+    ['dueDay', 'schoolYear', 'arrears'].forEach(n => { $(`#f_${n}`).closest('.field').hidden = m === 'invoice'; });
     $('#kindHint').innerHTML = {
       invoice: 'Kwota co okres jest inna, więc <b>wpisujesz ją przy każdej fakturze</b>: w Opłatach stuknij nazwę opłaty albo „+ Faktura / rachunek”. Aplikacja przypomni, gdy w danym miesiącu faktura nie zostanie wpisana.',
       fixed: 'Stała kwota co okres – aplikacja sama pokaże opłatę do zapłaty w każdym okresie, wystarczy nacisnąć „Zapłacone”.',
-      variable: 'Bez faktury, ale kwota co miesiąc inna (np. szkoła, przedszkole). Aplikacja pokaże opłatę do zapłaty z terminem – przy płaceniu naciśnij „Wpisz kwotę”. Przy „rok szkolny” lipiec i sierpień są pomijane.',
+      variable: 'Bez faktury, ale kwota co miesiąc inna (np. szkoła, przedszkole). Aplikacja pokaże opłatę do zapłaty z terminem – przy płaceniu naciśnij „Wpisz kwotę”. Przy „rok szkolny” nie ma opłat za lipiec i sierpień; przy „płatne za poprzedni miesiąc” za czerwiec płaci się do 15 lipca.',
     }[m];
   };
   sel.addEventListener('change', sync);
@@ -1028,7 +1030,7 @@ function viewBills() {
     const info = B.kindInfo(k, data.bills, today);
     const needAmount = !k.invoice && !k.variable && !(k.amount > 0);
     const until = k.dueDay ? `, do ${k.dueDay}. dnia` : '';
-    const sub = [k.schoolYear ? 'w roku szkolnym' : B.everyLabel(k.every || 1), k.invoice ? 'faktura' : k.variable ? `kwota zmienna${until}` : k.amount > 0 ? `${money(k.amount, 2)}${until}` : '<span class="txt-warn">ustaw kwotę</span>'];
+    const sub = [k.schoolYear ? 'w roku szkolnym' : B.everyLabel(k.every || 1), k.invoice ? 'faktura' : k.variable ? `kwota zmienna${until}${k.arrears ? ' (za poprz. miesiąc)' : ''}` : k.amount > 0 ? `${money(k.amount, 2)}${until}` : '<span class="txt-warn">ustaw kwotę</span>'];
     const right = info.last ? `<b>${money(info.last.amount, 2)}</b><small class="muted">${fmtShort(F.parseYmd(info.last.date))}</small>` : '<small class="muted">brak wpisów</small>';
     const more = [info.monthly != null && k.every > 1 ? `śr. ${money(info.monthly)}/mies.` : '', info.next && !info.missing ? `następna ok. ${fmtShort(F.parseYmd(info.next))}` : ''].filter(Boolean).join(' · ');
     return `<div class="kind-row">

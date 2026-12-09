@@ -5,6 +5,7 @@
 //     amount (stała kwota – dla opłat bez faktury), dueDay (dzień miesiąca, do którego płacimy),
 //     variable (bez faktury, ale kwota co miesiąc inna – wpisywana przy płaceniu),
 //     schoolYear (tylko w roku szkolnym: wrzesień–czerwiec, bez lipca i sierpnia),
+//     arrears (płatne z dołu: za dany miesiąc płaci się w następnym, np. za czerwiec do 15 lipca),
 //     since ('RRRR-MM' – od kiedy naliczać opłatę bez faktury) }
 // Wpis (kolekcja bills):
 //   { id, kind (id rodzaju albo null = inny wydatek), name, date ('RRRR-MM-DD' faktury / wydatku),
@@ -39,13 +40,20 @@ export function dueIn(month, day) {
   return ymd(new Date(y, m - 1, Math.min(day || 1, new Date(y, m, 0).getDate())));
 }
 
+/** Termin opłaty za okres p: w tym samym miesiącu albo – przy płatności z dołu – w następnym. */
+export const periodDue = (k, p) => dueIn(k.arrears ? ym(addMonths(`${p}-01`, 1)) : p, k.dueDay);
+
+/** Za jaki okres jest wpis: zapisany okres albo miesiąc daty (przy płatności z dołu – poprzedni). */
+export const periodOf = (k, b) => b.period || ym(k?.arrears ? addMonths(b.date, -1) : b.date);
+
 /** Miesiące wakacji (lipiec, sierpień) – poza rokiem szkolnym. */
 const isSummer = p => ['07', '08'].includes(p.slice(5, 7));
 
-/** Okresy opłaty bez faktury (od `since` co `every` miesięcy) do bieżącego miesiąca włącznie. */
+/** Okresy opłaty bez faktury (od `since` co `every` miesięcy) do bieżącego miesiąca włącznie
+ *  (przy płatności z dołu – do poprzedniego, bo za bieżący płaci się dopiero w następnym). */
 function periods(k, today) {
   if (!k.since || !(k.amount > 0 || k.variable)) return [];
-  const out = [], cur = ym(today), step = Math.max(1, k.every || 1);
+  const out = [], cur = ym(k.arrears ? addMonths(`${ym(today)}-01`, -1) : today), step = Math.max(1, k.every || 1);
   for (let i = 0, p = k.since; monthDiff(p, cur) >= 0 && i < 600; i++, p = ym(addMonths(`${p}-01`, step))) {
     if (!(k.schoolYear && isSummer(p))) out.push(p);
   }
@@ -59,8 +67,8 @@ export function fixedDue(settings, bills, today = ymd(Date.now())) {
   for (const k of kinds(settings)) {
     if (k.invoice) continue;
     for (const p of periods(k, today).slice(-2)) {
-      if (bills.some(b => b.kind === k.id && (b.period === p || (!b.period && ym(b.date) === p)))) continue;
-      out.push({ virtual: true, kind: k.id, name: k.name, amount: k.variable ? null : k.amount, period: p, due: dueIn(p, k.dueDay), date: `${p}-01`, paid: null });
+      if (bills.some(b => b.kind === k.id && periodOf(k, b) === p)) continue;
+      out.push({ virtual: true, kind: k.id, name: k.name, amount: k.variable ? null : k.amount, period: p, due: periodDue(k, p), date: `${p}-01`, paid: null });
     }
   }
   return out;
@@ -72,7 +80,7 @@ export function toPay(settings, bills, today = ymd(Date.now())) {
   const withDue = b => {
     if (b.due) return b;
     const k = kinds(settings).find(x => x.id === b.kind);
-    return k && !k.invoice && k.dueDay ? { ...b, due: dueIn(b.period || ym(b.date), k.dueDay) } : b;
+    return k && !k.invoice && k.dueDay ? { ...b, due: periodDue(k, periodOf(k, b)) } : b;
   };
   return [...bills.filter(b => !b.paid).map(withDue), ...fixedDue(settings, bills, today)]
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.name.localeCompare(b.name));
